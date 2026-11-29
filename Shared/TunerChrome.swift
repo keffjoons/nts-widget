@@ -64,10 +64,39 @@ struct TunerSnapshot: Equatable {
     }
 }
 
-/// Optional artwork directory for the offscreen preview renderer (no asset catalog).
+/// Loads Tuner mixtape glyphs for the widget and the offscreen preview renderer.
+/// Prefers a bundled PNG (MixtapeIcons/ in the extension) over the asset catalog,
+/// because Image("name") can fail to resolve from Assets.car at widget runtime.
 enum TunerArtwork {
+    /// Set by the preview renderer, which has no compiled asset catalog.
     static var directory: URL?
+
+    static func image(named name: String) -> NSImage? {
+        if let directory {
+            let url = directory.appendingPathComponent("\(name).png")
+            if let image = NSImage(contentsOf: url) { return image }
+        }
+        let bundles: [Bundle] = [Bundle.main, Bundle(for: ArtworkToken.self)]
+        var seen = Set<ObjectIdentifier>()
+        for bundle in bundles where seen.insert(ObjectIdentifier(bundle)).inserted {
+            if let url = bundle.url(forResource: name, withExtension: "png", subdirectory: "MixtapeIcons"),
+               let image = NSImage(contentsOf: url) {
+                return image
+            }
+            if let url = bundle.url(forResource: name, withExtension: "png"),
+               let image = NSImage(contentsOf: url) {
+                return image
+            }
+            if let image = bundle.image(forResource: NSImage.Name(name)) {
+                return image
+            }
+        }
+        if let image = NSImage(named: name) { return image }
+        return nil
+    }
 }
+
+private final class ArtworkToken {}
 
 // MARK: - Actions (URLs for the widget, unused when rendering previews)
 
@@ -107,12 +136,12 @@ struct TunerWidgetView: View {
                 medium
             }
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.ground)
     }
 
-    private var revealIcons: Bool { showsIcons ?? (family == .systemLarge) }
+    private var revealIcons: Bool { showsIcons ?? true }
 
     private var large: some View {
         GeometryReader { geo in
@@ -174,7 +203,7 @@ struct TunerDial: View {
     private var dialPosition: Int { mixtapes.firstIndex(of: snapshot.dialedMixtape) ?? 0 }
     private var dialIsIdle: Bool { snapshot.current?.isLive ?? true }
     private var beadScale: CGFloat { max(0.7, size / 256) }
-    private var iconSize: CGFloat { max(12, 18 * beadScale) }
+    private var iconSize: CGFloat { max(14, 20 * beadScale) }
     private var beadSize: CGFloat { 30 * beadScale }
     private var idleBeadSize: CGFloat { 7 * beadScale }
 
@@ -337,24 +366,19 @@ struct StationIcon: View {
                     }
                     .compositingGroup()
             }
-        } else if let fileImage {
-            Image(nsImage: fileImage)
+        } else if let image = TunerArtwork.image(named: station.assetName) {
+            Image(nsImage: image)
                 .resizable()
                 .renderingMode(.template)
                 .interpolation(.high)
                 .scaledToFit()
         } else {
-            Image(station.assetName)
+            Image(station.assetName, bundle: .main)
                 .resizable()
                 .renderingMode(.template)
                 .interpolation(.high)
                 .scaledToFit()
         }
-    }
-
-    private var fileImage: NSImage? {
-        guard let directory = TunerArtwork.directory else { return nil }
-        return NSImage(contentsOf: directory.appendingPathComponent("\(station.assetName).png"))
     }
 }
 
@@ -380,10 +404,10 @@ struct TunerTransport: View {
         let button = ZStack {
             Circle().fill(Theme.ink)
             TransportGlyph(stop: snapshot.isOn ? 1 : 0)
-                .fill(Theme.paper)
+                .fill(Theme.ground)
                 .overlay {
                     TransportGlyph(stop: snapshot.isOn ? 1 : 0)
-                        .stroke(Theme.paper, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                        .stroke(Theme.ground, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
                 }
         }
         .frame(width: 34, height: 34)
@@ -440,7 +464,7 @@ struct TunerVolumeSlider: View {
                 Capsule().fill(Theme.line).frame(height: 2)
                 Capsule().fill(Theme.ink).frame(width: x + knob / 2, height: 2)
                 Circle()
-                    .fill(Theme.paper)
+                    .fill(Theme.knob)
                     .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
                     .frame(width: knob, height: knob)
                     .offset(x: x)
@@ -505,7 +529,7 @@ struct TunerChannelRow: View {
             Text(station.channel ?? "")
                 .font(.system(size: 13, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(isRed ? Theme.paper : Theme.ink)
+                .foregroundStyle(isRed ? Theme.onRed : Theme.ink)
                 .frame(width: 26, height: 26)
                 .background {
                     Circle().fill(isRed ? Theme.red : Theme.paper)

@@ -16,3 +16,8 @@ dist/
 .env
 .env.*
 
+
+# Preview and build artifacts
+scripts/.preview-build/
+scripts/bin/
+*.tgz

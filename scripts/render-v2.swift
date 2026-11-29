@@ -64,12 +64,12 @@ struct PreviewRenderer {
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        write(card(.systemMedium, nts1Playing, icons: false, size: medium), "\(outDir)/v3-medium.png")
-        write(card(.systemLarge, nts1Playing, icons: true, size: large), "\(outDir)/v3-large.png")
-        write(card(.systemMedium, poolsidePlaying, icons: true, size: medium), "\(outDir)/v3-medium-mixtape.png")
-        write(card(.systemLarge, poolsidePlaying, icons: true, size: large), "\(outDir)/v3-large-mixtape.png")
+        write(card(.systemMedium, nts1Playing, icons: true, size: medium), "\(outDir)/v5-dark-medium.png")
+        write(card(.systemLarge, nts1Playing, icons: true, size: large), "\(outDir)/v5-dark-large.png")
+        write(card(.systemMedium, poolsidePlaying, icons: true, size: medium), "\(outDir)/v5-dark-medium-mixtape.png")
+        write(card(.systemLarge, poolsidePlaying, icons: true, size: large), "\(outDir)/v5-dark-large-mixtape.png")
         // Dots-only large, for comparison with the left README panel
-        write(card(.systemLarge, nts1Playing, icons: false, size: large), "\(outDir)/v3-large-dots.png")
+        write(card(.systemLarge, nts1Playing, icons: false, size: large), "\(outDir)/v5-dark-large-dots.png")
     }
 
     @MainActor
