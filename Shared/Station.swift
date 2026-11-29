@@ -44,26 +44,58 @@ enum Station: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    /// Asset catalog name, matching joeparkerrees/nts (kebab-case ids).
+    var assetName: String {
+        switch self {
+        case .nts1, .nts2: return id
+        case .poolside: return "poolside"
+        case .slowFocus: return "slow-focus"
+        case .lowKey: return "low-key"
+        case .memoryLane: return "memory-lane"
+        case .fourToTheFloor: return "4-to-the-floor"
+        case .islandTime: return "island-time"
+        case .theTube: return "the-tube"
+        case .sheetMusic: return "sheet-music"
+        case .feelings: return "feelings"
+        case .expansions: return "expansions"
+        case .rapHouse: return "rap-house"
+        case .labyrinth: return "labyrinth"
+        case .sweat: return "sweat"
+        case .otaku: return "otaku"
+        case .thePit: return "the-pit"
+        case .fieldRecordings: return "field-recordings"
+        }
+    }
+
+    /// Live channel number, "1" or "2", like Tuner's Station.channel.
+    var channel: String? {
+        switch self {
+        case .nts1: return "1"
+        case .nts2: return "2"
+        default: return nil
+        }
+    }
+
     /// NTS's own one-liner for a mixtape (empty for the live channels, which show the current programme instead).
     var blurb: String {
         switch self {
         case .nts1, .nts2: return ""
-        case .poolside: return "Balearic, boogie and sophisti-pop"
-        case .slowFocus: return "Ambient, drone and ragas"
-        case .lowKey: return "Lo-fi hip-hop and smooth R'n'B"
-        case .memoryLane: return "Turn on, tune in, drop out"
-        case .fourToTheFloor: return "House and techno, past to present"
-        case .islandTime: return "Reggae, dub and plenty more"
-        case .theTube: return "Post-punk, industrial, minimal wave"
-        case .sheetMusic: return "Classical and contemporary composition"
-        case .feelings: return "Sweet soul, gospel, boogie"
-        case .expansions: return "Jazz and its many variations"
+        case .poolside: return "Balearic, boogie, and sophisti-pop for poolsides, beaches and car stereos."
+        case .slowFocus: return "Meditative, relaxing and beatless: ambient, drone and ragas."
+        case .lowKey: return "Keeping it simple with lo-fi hip-hop and smooth R’n’B."
+        case .memoryLane: return "Turn on, tune in, drop out."
+        case .fourToTheFloor: return "House and techno from past to present."
+        case .islandTime: return "Easy skanking: reggae, dub, and plenty more."
+        case .theTube: return "Oddball post-punk, industrial provocation, and minimal wave."
+        case .sheetMusic: return "The best of classical and contemporary composition."
+        case .feelings: return "Sweet soul, gospel, boogie, and beyond."
+        case .expansions: return "Jazz and its many mind-expanding variations."
         case .rapHouse: return "808s and champagne"
         case .labyrinth: return "Enter the void"
-        case .sweat: return "International party music"
+        case .sweat: return "A new wave of international party music."
         case .otaku: return "Video game and anime soundtracks"
         case .thePit: return "Songs of the ancient metal bards"
-        case .fieldRecordings: return "Natural ambience from around the world"
+        case .fieldRecordings: return "Natural ambience from NTS listeners around the world."
         }
     }
 

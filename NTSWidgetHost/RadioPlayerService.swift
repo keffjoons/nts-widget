@@ -71,7 +71,14 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
     func play(station: Station) async throws -> SharedPlayerState {
         logger.log("play requested station=\(station.rawValue, privacy: .public)")
+        // Same as Tuner: tapping the station that's already on stops it.
+        if state.currentStation == station, state.isPlaying {
+            return try await togglePlayback()
+        }
         pendingStation = station
+        if !station.isLive {
+            state.dialedMixtape = station
+        }
 
         // Write the Connecting state up-front so the widget gets instant
         // feedback even before the engine callback arrives. Subsequent
@@ -197,6 +204,15 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             && (lhs.lastError ?? "") == (rhs.lastError ?? "")
             && lhs.nts1NowTitle == rhs.nts1NowTitle
             && lhs.nts2NowTitle == rhs.nts2NowTitle
+            && lhs.nts1Location == rhs.nts1Location
+            && lhs.nts2Location == rhs.nts2Location
+            && lhs.nts1End == rhs.nts1End
+            && lhs.nts2End == rhs.nts2End
+            && lhs.nts1NextTitle == rhs.nts1NextTitle
+            && lhs.nts2NextTitle == rhs.nts2NextTitle
+            && lhs.nts1NextStart == rhs.nts1NextStart
+            && lhs.nts2NextStart == rhs.nts2NextStart
+            && lhs.dialedMixtape == rhs.dialedMixtape
             && lhs.metadataUpdatedAt == rhs.metadataUpdatedAt
     }
 
@@ -206,16 +222,15 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         statusText: String,
         lastError: String?
     ) {
-        let newState = SharedPlayerState(
-            currentStation: currentStation,
-            isPlaying: isPlaying,
-            statusText: statusText,
-            lastError: lastError,
-            updatedAt: .now,
-            nts1NowTitle: state.nts1NowTitle,
-            nts2NowTitle: state.nts2NowTitle,
-            metadataUpdatedAt: state.metadataUpdatedAt
-        )
+        var newState = state
+        newState.currentStation = currentStation
+        newState.isPlaying = isPlaying
+        newState.statusText = statusText
+        newState.lastError = lastError
+        newState.updatedAt = .now
+        if let currentStation, !currentStation.isLive {
+            newState.dialedMixtape = currentStation
+        }
         apply(newState)
     }
 

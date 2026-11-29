@@ -3,8 +3,16 @@ import Foundation
 struct NTSNowPlaying: Sendable, Equatable {
     var nts1Title: String?
     var nts2Title: String?
+    var nts1Location: String?
+    var nts2Location: String?
+    var nts1End: Date?
+    var nts2End: Date?
+    var nts1NextTitle: String?
+    var nts2NextTitle: String?
+    var nts1NextStart: Date?
+    var nts2NextStart: Date?
 
-    static let empty = NTSNowPlaying(nts1Title: nil, nts2Title: nil)
+    static let empty = NTSNowPlaying()
 }
 
 protocol NTSLiveMetadataFetching: Sendable {
@@ -51,22 +59,32 @@ struct NTSLiveMetadataService: NTSLiveMetadataFetching {
             throw URLError(.badServerResponse)
         }
 
-        let decoded = try JSONDecoder().decode(LiveResponse.self, from: data)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(LiveResponse.self, from: data)
 
         var result = NTSNowPlaying.empty
         for channel in decoded.results {
-            // The API returns HTML-escaped titles ("GOD&#039;S WAITING ROOM"),
-            // so decode here — at the boundary — and keep escaped text out of
-            // the shared state and the widget entirely.
-            let title = (channel.now?.broadcast_title
-                ?? channel.now?.embeds?.details?.name)?
-                .decodingHTMLEntities()
+            // Prefer embeds.details.name (show's own casing) over broadcast_title
+            // (which NTS shouts in caps), matching joeparkerrees/nts.
+            let nowTitle = (channel.now.showName ?? channel.now.broadcastTitle)
+                .map { $0.decodingHTMLEntities() }
+            let nextTitle = (channel.next?.showName ?? channel.next?.broadcastTitle)
+                .map { $0.decodingHTMLEntities() }
 
-            switch channel.channel_name {
+            switch channel.channelName {
             case "1":
-                result.nts1Title = title
+                result.nts1Title = nowTitle
+                result.nts1Location = channel.now.location
+                result.nts1End = channel.now.end
+                result.nts1NextTitle = nextTitle
+                result.nts1NextStart = channel.next?.start
             case "2":
-                result.nts2Title = title
+                result.nts2Title = nowTitle
+                result.nts2Location = channel.now.location
+                result.nts2End = channel.now.end
+                result.nts2NextTitle = nextTitle
+                result.nts2NextStart = channel.next?.start
             default:
                 continue
             }
@@ -178,26 +196,71 @@ extension String {
     ]
 }
 
+
 // MARK: - DTOs
+//
+// Shape matches nts.live's /api/v2/live, decoded the same way as joeparkerrees/nts:
+// embeds may be an object or an empty array; prefer details.name for casing.
 
 private struct LiveResponse: Decodable {
     let results: [Channel]
 }
 
 private struct Channel: Decodable {
-    let channel_name: String
-    let now: Show?
+    let channelName: String
+    let now: Broadcast
+    let next: Broadcast?
+
+    enum CodingKeys: String, CodingKey {
+        case channelName = "channel_name"
+        case now, next
+    }
 }
 
-private struct Show: Decodable {
-    let broadcast_title: String?
-    let embeds: Embeds?
+private struct Broadcast: Decodable {
+    let broadcastTitle: String?
+    let start: Date?
+    let end: Date?
+    let location: String?
+    let showName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case broadcastTitle = "broadcast_title"
+        case startTimestamp = "start_timestamp"
+        case endTimestamp = "end_timestamp"
+        case embeds
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        broadcastTitle = try container.decodeIfPresent(String.self, forKey: .broadcastTitle)
+        start = try container.decodeIfPresent(Date.self, forKey: .startTimestamp)
+        end = try container.decodeIfPresent(Date.self, forKey: .endTimestamp)
+
+        // embeds is an object when NTS has episode details, and an empty array otherwise.
+        let details = try? container.decodeIfPresent(Embeds.self, forKey: .embeds)
+        showName = details?.details?.name
+        location = details?.details?.locationLong
+    }
 }
 
 private struct Embeds: Decodable {
     let details: Details?
+
+    init(from decoder: Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        details = try? container?.decodeIfPresent(Details.self, forKey: .details)
+    }
+
+    enum CodingKeys: String, CodingKey { case details }
 }
 
 private struct Details: Decodable {
     let name: String?
+    let locationLong: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case locationLong = "location_long"
+    }
 }
