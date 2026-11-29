@@ -54,6 +54,18 @@ struct NTSWidgetHostApp: App {
 @MainActor
 final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "WidgetActionURLHandler")
+    private let controller: @MainActor () -> PlaybackControlling
+
+    /// Used by `NSApplicationDelegateAdaptor`: drives the host-owned player.
+    override init() {
+        controller = { RadioPlayerService.shared }
+        super.init()
+    }
+
+    init(controller: @escaping @MainActor () -> PlaybackControlling) {
+        self.controller = controller
+        super.init()
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
@@ -66,27 +78,34 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func perform(_ action: WidgetAction) {
-        let service = RadioPlayerService.shared
+    /// Returns the task doing the work so tests can await it.
+    @discardableResult
+    func perform(_ action: WidgetAction) -> Task<Void, Never> {
+        let controller = controller()
 
         switch action {
         case .play(let station):
             logger.log("widget link play station=\(station.rawValue, privacy: .public)")
-            Task { @MainActor in
+            return Task { @MainActor in
                 do {
-                    _ = try await service.play(station: station)
+                    _ = try await controller.play(station: station)
                 } catch {
                     logger.error("play failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }
         case .toggle:
             logger.log("widget link toggle")
-            Task { @MainActor in
+            return Task { @MainActor in
                 do {
-                    _ = try await service.togglePlayback()
+                    _ = try await controller.togglePlayback()
                 } catch {
                     logger.error("toggle failed error=\(error.localizedDescription, privacy: .public)")
                 }
+            }
+        case .adjustVolume(let direction):
+            logger.log("widget link volume delta=\(direction.rawValue, privacy: .public)")
+            return Task { @MainActor in
+                _ = await controller.adjustVolume(delta: direction.delta)
             }
         }
     }

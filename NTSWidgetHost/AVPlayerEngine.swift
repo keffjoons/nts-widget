@@ -15,6 +15,7 @@ protocol RadioPlaybackEngine: AnyObject {
     func load(url: URL) throws
     func play() throws
     func pause()
+    func setVolume(_ volume: Float)
 }
 
 final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
@@ -31,6 +32,8 @@ final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
     private var stalledObserver: NSObjectProtocol?
     private var intendsToPlay = false
     private var lastPublishedState: RadioEngineState = .idle
+    /// Kept so every replaced item plays at the user's level.
+    private var volume: Float = 1
 
     init(player: AVPlayer = AVPlayer()) {
         self.player = player
@@ -71,6 +74,7 @@ final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
         currentItem = item
         attachItemObservers(for: item)
         player.replaceCurrentItem(with: item)
+        player.volume = volume
         // Any transient playback state from the old item is now irrelevant.
         // Force connecting and wait for the new item to signal readiness.
         publish(.connecting)
@@ -90,6 +94,13 @@ final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
         intendsToPlay = false
         player.pause()
         publish(.paused)
+    }
+
+    func setVolume(_ volume: Float) {
+        let clamped = max(0, min(1, volume))
+        logger.log("setVolume volume=\(clamped, privacy: .public)")
+        self.volume = clamped
+        player.volume = clamped
     }
 
     private func attachPlayerObservers() {

@@ -33,6 +33,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             stateStore: stateStore,
             engine: engine
         )
+        engine.setVolume(Float(SharedPlayerState.clampedVolume(state.volume)))
 
         self.engine.onStateChange = { [weak self] engineState in
             guard let self else {
@@ -118,6 +119,20 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
         let station = state.currentStation ?? .nts1
         return try await play(station: station)
+    }
+
+    /// Steps the host player's volume from the widget thumbwheel.
+    /// `clampedVolume` snaps to hundredths, so steps land on clean detents.
+    func adjustVolume(delta: Double) async -> SharedPlayerState {
+        let volume = SharedPlayerState.clampedVolume(state.volume + delta)
+        logger.log("adjustVolume delta=\(delta, privacy: .public) volume=\(volume, privacy: .public)")
+        engine.setVolume(Float(volume))
+
+        var newState = state
+        newState.volume = volume
+        newState.updatedAt = .now
+        apply(newState)
+        return state
     }
 
     func currentState() -> SharedPlayerState {
@@ -214,6 +229,9 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             && lhs.nts2NextStart == rhs.nts2NextStart
             && lhs.dialedMixtape == rhs.dialedMixtape
             && lhs.metadataUpdatedAt == rhs.metadataUpdatedAt
+            // Exact: volumes are snapped to hundredths, so any difference is a
+            // real change. A tolerance here once swallowed 0.99995 -> 1.0.
+            && lhs.volume == rhs.volume
     }
 
     private func applyWithMetadata(

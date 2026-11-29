@@ -1,39 +1,53 @@
-// From joeparkerrees/nts (MIT), inverted to a fixed dark palette
-// so the widget is always dark, regardless of system appearance.
+// Palette for the widget, modelled on the Atonemo x NTS radio player
+// (docs/reference/atonemo-nts-radio-player.png). Fixed dark: the widget is a
+// piece of matte black hardware regardless of system appearance.
 
 import SwiftUI
 
-/// Dark Braun-leaning palette: light objects on a near-black ground,
-/// Tuner ink as the background, greys for secondary, and the same Braun red.
 enum Theme {
-    /// Widget background — Tuner ink.
-    static let ground = Color(hex: 0x1D1D1D)
-    /// Dial, channel card and hollow bead — a step up from the ground.
-    static let paper = Color(hex: 0x2A2A2A)
-    /// Primary text, solid bead, play key and volume fill.
+    /// Container background — the chassis' base anodised tone.
+    static let ground = Color(hex: 0x1B1C1E)
+    /// Primary readout text.
     static let ink = Color(hex: 0xF3F3F3)
-    static let line = Color(hex: 0x4A4A4A)
-    static let faint = Color(hex: 0x5A5A5A)
+    /// Secondary readout text.
     static let muted = Color(hex: 0xA8A8A8)
-    static let hover = Color(hex: 0x333333)
-    /// The one colour, sampled from a button on Dieter Rams's T 1000.
-    static let red = Color(hex: 0xE0330C)
-    /// Number sitting in the red NTS 1 badge.
-    static let onRed = Color.white
-    /// Volume knob, so it stays visible on the light fill.
-    static let knob = Color.white
 
-    static let panelWidth: CGFloat = 280
-    static let gutter: CGFloat = 12
-    static let cardRadius: CGFloat = 12
+    /// Hardware faceplate materials.
+    enum Hardware {
+        /// Matte obsidian aluminium, darkest (bottom-right) to lit (top-left).
+        static let obsidian = Color(hex: 0x1B1C1E)
+        static let obsidianLift = Color(hex: 0x1E1F22)
+        static let obsidianLit = Color(hex: 0x252629)
+        /// The recess behind the chassis edge the volume thumbwheel pokes out of.
+        static let gutter = Color(hex: 0x0D0E0F)
+        /// Unlit LED socket.
+        static let socket = Color(hex: 0x101113)
+        /// Lit LED — warm white.
+        static let led = Color(hex: 0xFFFDF8)
+        /// Failure LED — the one red that isn't a button.
+        static let ledFault = Color(hex: 0xE0330C)
+        /// Silkscreened badges ("1", "2", "NTS | Atonemo™").
+        static let badge = Color(hex: 0xF4F4F1)
 
-    static let settle = Animation.timingCurve(0, 0.5, 0.2, 1, duration: 0.35)
-    static let detent = Animation.snappy(duration: 0.26, extraBounce: 0)
-    static let arrive = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.22)
-    static let leave = Animation.easeOut(duration: 0.12)
-    static let keyDown = Animation.easeOut(duration: 0.08)
-    static let keyUp = Animation.spring(duration: 0.2, bounce: 0)
-    static let sweep = Animation.timingCurve(0.77, 0, 0.18, 1, duration: 1.2)
+        static let redRim = Color(hex: 0xB5332A)
+        static let redBowlTop = Color(hex: 0x7E1B15)
+        static let redBowlBottom = Color(hex: 0xC9453A)
+
+        static let boneRim = Color(hex: 0xEFEFEB)
+        static let boneBowlTop = Color(hex: 0xC7C7C1)
+        static let boneBowlBottom = Color(hex: 0xF8F8F5)
+
+        static let capTop = Color(hex: 0xE3E4E0)
+        static let capBottom = Color(hex: 0xB6B8B3)
+
+        static let dialWell = Color(hex: 0x111214)
+        static let dialKnurl = Color(hex: 0x17181A)
+        static let dialFaceLit = Color(hex: 0x2A2B2E)
+        static let dialFaceShade = Color(hex: 0x1C1D1F)
+
+        /// Satin silkscreen for idle mixtape icons; the dialed one goes to 1.0.
+        static let silkscreenIdle = 0.62
+    }
 }
 
 extension Color {

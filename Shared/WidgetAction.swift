@@ -19,13 +19,24 @@ import Foundation
 ///
 /// Widget `Link` destinations are opened through LaunchServices instead, which
 /// needs no code identity and no entitlement, so it keeps working indefinitely.
+enum VolumeDirection: String, Equatable {
+    case up, down
+
+    /// One detent of the widget's volume thumbwheel.
+    static let step = 0.1
+
+    var delta: Double { self == .up ? Self.step : -Self.step }
+}
+
 enum WidgetAction: Equatable {
     case play(Station)
     case toggle
+    case adjustVolume(VolumeDirection)
 
     private enum Host: String {
         case play
         case toggle
+        case volume
     }
 
     var url: URL {
@@ -38,6 +49,9 @@ enum WidgetAction: Equatable {
             components.queryItems = [URLQueryItem(name: "station", value: station.rawValue)]
         case .toggle:
             components.host = Host.toggle.rawValue
+        case .adjustVolume(let direction):
+            components.host = Host.volume.rawValue
+            components.queryItems = [URLQueryItem(name: "delta", value: direction.rawValue)]
         }
 
         guard let url = components.url else {
@@ -58,14 +72,22 @@ enum WidgetAction: Equatable {
         case .toggle:
             self = .toggle
         case .play:
-            let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?
-                .first { $0.name == "station" }?
-                .value
-            guard let raw, let station = Station(rawValue: raw) else {
+            guard let raw = Self.query("station", in: url), let station = Station(rawValue: raw) else {
                 return nil
             }
             self = .play(station)
+        case .volume:
+            guard let raw = Self.query("delta", in: url), let direction = VolumeDirection(rawValue: raw) else {
+                return nil
+            }
+            self = .adjustVolume(direction)
         }
+    }
+
+    private static func query(_ name: String, in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first { $0.name == name }?
+            .value
     }
 }

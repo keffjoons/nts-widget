@@ -1,13 +1,13 @@
 # NTS Widget Project Handoff (for LLM continuation)
-Date: 2026-08-31
+Updated: 2026-11-29 (Atonemo hardware redesign)
 Repo root: see the working checkout; see CLAUDE.md for build/verify commands
 
 ## 1) Project objective
 Build a native macOS widget for live NTS radio with:
-- One widget family: `systemMedium`
-- Two stations only: `NTS 1` and `NTS 2`
-- Controls only: station `1`, station `2`, `Play/Pause`
-- No artwork, no metadata feed, no search, no menu bar app surface
+- Two widget families: `systemMedium`, `systemLarge` (Atonemo x NTS hardware faceplate, 2026-11-29; see `docs/atonemo-redesign-2026-11-29/TRACKER.md`)
+- Stations: `NTS 1`, `NTS 2` and the 16 NTS mixtapes on the dial ring
+- Controls: channel buttons, mixtape glyphs, play/pause on the dial cap, volume thumbwheel
+- No search, no menu bar app surface
 
 ## 2) Current state summary
 - Visual design is customized to match the external handoff aesthetic.
@@ -31,7 +31,8 @@ Build a native macOS widget for live NTS radio with:
 
 ### 3.2 Core shared contract (Shared/)
 - `Station`: station enum + stream URL mapping.
-- `SharedPlayerState`: shared state model (`currentStation`, `isPlaying`, `statusText`, `lastError`, `updatedAt`).
+- `SharedPlayerState`: shared state model (`currentStation`, `isPlaying`, `statusText`, `lastError`, `updatedAt`, `dialedMixtape`, `volume`). Decoding is hand-written so files missing `dialedMixtape` (→ `.poolside`) or `volume` (→ 0.8, clamped 0...1) still load.
+- `Station.atonemoDialOrder`: clockwise ring order of the 16 mixtapes on the faceplate, matched by glyph to the NTS artwork. Display only; `Station.mixtapes` keeps API order for `steppedMixtape`.
 - `PlaybackControlling`: protocol for playback actions.
 - `SharedPlayerStateFileStore`: file-backed persistence in the extension container.
 - `WidgetAction`: encodes/parses the `ntsradio://` control URLs (the live mechanism).
@@ -50,12 +51,12 @@ Build a native macOS widget for live NTS radio with:
 - Exists so accidental extension-side intent execution fails safely instead of trying to stream inside WidgetKit.
 
 ### 3.4 Widget UI
-- Single medium widget (`NTSWidget`).
+- Medium and large widget (`NTSWidget`), drawn as the Atonemo x NTS radio player faceplate in `Shared/TunerChrome.swift` (see `docs/atonemo-redesign-2026-11-29/TRACKER.md`).
 - Snapshot provider returns idle immediately for gallery/add stability.
 - Timeline provider reads shared state only so the placed widget reflects playback.
 - Provider must stay side-effect-free: no network calls, no state writes, no audio work.
-- Visual state adapter maps shared state to `idle`, `playing`, `paused`, `unavailable`.
-- Layout uses weighted control row (`1 : 1 : 1.25`) and custom gradients/styling.
+- Visual state adapter (`TunerSnapshot`) maps shared state to the readout states `STANDBY` (idle), `CONNECTING`, `PLAYING` / `LIVE`, `PAUSED`, and `NO SIGNAL` (unavailable or error).
+- All faceplate geometry comes from `FaceplateLayout`; `FaceplateLayoutTests` keeps the volume thumbwheel targets clear of the 16 mixtape glyph targets.
 - Widget config includes:
 - `.containerBackgroundRemovable(false)`
 - `.contentMarginsDisabled()`
@@ -76,7 +77,13 @@ Build a native macOS widget for live NTS radio with:
 4. Host-owned playback pauses or resumes based on current state.
 5. Shared state is persisted and widget timelines are reloaded.
 
-### 4.3 Host app bootstrap path
+### 4.3 Volume (thumbwheel / readout keys)
+1. Widget `Link` opens `ntsradio://volume?delta=up` or `delta=down`.
+2. `WidgetActionURLHandler` executes `RadioPlayerService.adjustVolume(delta: ±0.1)`.
+3. The service clamps to 0...1, rounds to hundredths, calls `engine.setVolume`, and persists via `apply` (volume is part of `isEquivalent`, so a volume step is never deduped; a step at a limit is).
+4. On launch the persisted volume is applied to the engine; `AVPlayerEngine` re-applies it on every item swap.
+
+### 4.4 Host app bootstrap path
 - In host app init:
 - `PlaybackControllerLocator.controller = RadioPlayerService.shared`
 - app activation policy set to `.accessory`
@@ -128,7 +135,7 @@ Build a native macOS widget for live NTS radio with:
   embedded provisioning profile anywhere. `scripts/package-release.sh` enforces this.
 
 ## 8) Known operational pitfalls
-- Desktop widget can run stale code from `/Applications/NTSWidgetHost.app` instead of latest DerivedData output.
+- Desktop widget can run stale code from `/Applications/NTS Radio.app` instead of the latest build output.
 - Rebuilding in Xcode is not always enough to update installed widget behavior.
 - Notification Center / widget extension process caching can hide new behavior until processes are restarted.
 - Do not add network requests, shared-state writes, AVPlayer ownership, or infinite animations to `NTSWidgetProvider` or widget rendering paths. Those can stall the widget gallery/sidebar.
@@ -141,28 +148,58 @@ Build a native macOS widget for live NTS radio with:
   2026-08-31 entry in `NTS_WIDGET_WORKFLOW.md`.
 
 ## 9) Build/deploy/debug commands used
-- Build extension + host:
-- `xcodebuild -project macos-nts-widget/NTSWidgetHost.xcodeproj -scheme NTSWidgetExtension -configuration Debug build`
-- Deploy built app to `/Applications` (important for installed widget runtime):
-- `ditto /Users/federico.cattaneo/Library/Developer/Xcode/DerivedData/NTSWidgetHost-dmjnyzldswnlslgsvxuowteuhlmg/Build/Products/Debug/NTSWidgetHost.app /Applications/NTSWidgetHost.app`
-- Restart runtime processes:
-- `killall NTSWidgetExtension NTSWidgetHost NotificationCenter`
-- Verify running processes:
-- `ps aux | rg -i 'NTSWidgetHost|NTSWidgetExtension|NotificationCenter'`
-- Check logs:
-- `/usr/bin/log show --last 20m --predicate 'process == "NTSWidgetExtension" OR process == "NTSWidgetHost" OR subsystem CONTAINS "NTS"' --style compact`
+Prefix every `xcodebuild` (including the one inside `scripts/build-install.sh`) with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`. Full Xcode may already be the active developer
+directory, but setting it explicitly guarantees `xcodebuild` uses the full Xcode SDK even where `xcode-select`
+points at CommandLineTools or an alternate toolchain (as it does on the dev machine):
+
+```bash
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+
+# Build host + embedded extension
+xcodebuild -project NTSWidgetHost.xcodeproj -scheme NTSWidgetHost -configuration Debug build
+
+# Build Release ad-hoc, replace /Applications/NTS Radio.app, re-register with LaunchServices, launch
+./scripts/build-install.sh
+
+# Package a distributable Release zip into dist/ (sets DEVELOPER_DIR itself)
+./scripts/package-release.sh 1.0.2
+```
+
+After installing, confirm the runtime picked up the new bundle:
+
+```bash
+pluginkit -m -i com.calebsmiler.NTSWidget.NTSWidgetExtension -vvv   # must print the extension
+killall NTSWidgetExtension NTSWidgetHost NotificationCenter chronod
+open -a "/Applications/NTS Radio.app"   # a spawn failure means an entitlement problem
+pgrep -fl "NTS Radio.app"               # host and extension alive
+codesign --verify --deep --strict "/Applications/NTS Radio.app"
+log stream --level debug --predicate 'process == "NTSWidgetExtension" OR process == "NTSWidgetHost"'
+```
+
+Use `log stream` while reproducing, not `log show` (see section 8).
 
 ## 10) Testing status
-- Unit test files exist for station mapping, intents, and service transitions.
-- `NTSWidgetHost` scheme currently has no concrete test configuration in CLI test action.
-- Building test target via CLI requires `ENABLE_TESTABILITY=YES` when invoked directly.
-- Practical verification has been mostly manual via widget install + runtime logging.
+- 67 automated unit tests in `NTSWidgetHostTests` (station mapping and dial order, `WidgetAction` URLs and
+  the URL handler, intents, `RadioPlayerService` transitions and volume, shared-state file store, HTML entity
+  decoding, `TunerSnapshot`, and `FaceplateLayout` hit-target geometry). They run from the CLI and pass with
+  0 failures:
+
+  ```bash
+  DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test \
+    -project NTSWidgetHost.xcodeproj -scheme NTSWidgetHost \
+    -destination platform=macOS -derivedDataPath /tmp/nts-widget-derived-test
+  ```
+
+- Single test: add `-only-testing:NTSWidgetHostTests/<Class>/<method>`. `@testable import` relies on the
+  project-level Debug config setting `ENABLE_TESTABILITY`.
+- What tests cannot cover (taps through LaunchServices, rendering on the desktop, real audio) is in
+  `MANUAL_TEST_PLAN.md`.
 
 ## 11) Recommended next steps for next LLM
-1. Fix scheme test action so `xcodebuild test` works predictably from CLI.
-2. Add one deterministic integration test harness for widget intent -> host playback -> persisted state transitions.
-3. Add explicit runtime self-diagnostics (structured logs around intent execution, stream load/play success/failure, and state persistence path).
-4. Keep WidgetKit provider/render paths side-effect-free.
+1. Add one deterministic integration test harness for widget intent -> host playback -> persisted state transitions.
+2. Add explicit runtime self-diagnostics (structured logs around intent execution, stream load/play success/failure, and state persistence path).
+3. Keep WidgetKit provider/render paths side-effect-free.
 
 ## 12) Source-of-truth docs
 - `NTS_WIDGET_WORKFLOW.md` contains historical decision log, including superseded decisions.

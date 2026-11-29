@@ -1,5 +1,5 @@
-// Desktop widget for NTS Radio, visually a widget-sized Tuner
-// (joeparkerrees/nts, MIT). Playback still lives in the host app;
+// Desktop widget for NTS Radio, drawn as the Atonemo x NTS radio player
+// faceplate (Shared/TunerChrome.swift). Playback still lives in the host app;
 // controls are ntsradio:// links, see Shared/WidgetAction.swift.
 import SwiftUI
 import WidgetKit
@@ -47,7 +47,7 @@ struct NTSWidget: Widget {
             NTSWidgetEntryView(entry: entry)
         }
         .configurationDisplayName("NTS Radio")
-        .description("Tuner for NTS 1, NTS 2 and the Infinite Mixtapes. Needs the NTS Radio app running (it has no Dock icon).")
+        .description("NTS 1, NTS 2 and the 16 Infinite Mixtapes on a hardware-style dial. Needs the NTS Radio app running (it has no Dock icon).")
         .containerBackgroundRemovable(false)
         .contentMarginsDisabled()
         .supportedFamilies([.systemMedium, .systemLarge])

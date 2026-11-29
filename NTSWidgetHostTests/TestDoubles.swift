@@ -16,6 +16,7 @@ final class MockRadioPlaybackEngine: RadioPlaybackEngine {
     private(set) var loadedURLs: [URL] = []
     private(set) var playCallCount = 0
     private(set) var pauseCallCount = 0
+    private(set) var recordedVolumes: [Float] = []
 
     var loadError: Error?
     var playError: Error?
@@ -37,6 +38,10 @@ final class MockRadioPlaybackEngine: RadioPlaybackEngine {
 
     func pause() {
         pauseCallCount += 1
+    }
+
+    func setVolume(_ volume: Float) {
+        recordedVolumes.append(volume)
     }
 
     func simulateEngineState(_ state: RadioEngineState) {
@@ -74,6 +79,7 @@ final class MockWidgetReloader: WidgetReloading {
 final class MockPlaybackController: PlaybackControlling {
     private(set) var playedStations: [Station] = []
     private(set) var toggleCallCount = 0
+    private(set) var volumeDeltas: [Double] = []
     private(set) var state: SharedPlayerState
 
     init(initialState: SharedPlayerState = .idle()) {
@@ -101,6 +107,12 @@ final class MockPlaybackController: PlaybackControlling {
             lastError: nil,
             updatedAt: .now
         )
+        return state
+    }
+
+    func adjustVolume(delta: Double) async -> SharedPlayerState {
+        volumeDeltas.append(delta)
+        state.volume = SharedPlayerState.clampedVolume(state.volume + delta)
         return state
     }
 

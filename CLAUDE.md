@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-A native macOS app (`NTSWidgetHost`) plus WidgetKit extension (`NTSWidgetExtension`) that plays the NTS 1 / NTS 2 live streams from a `systemMedium` desktop widget. macOS 14+. Unofficial fan project.
+A native macOS app (`NTSWidgetHost`) plus WidgetKit extension (`NTSWidgetExtension`) that plays the NTS 1 / NTS 2 live streams and the 16 NTS mixtapes from a desktop widget styled as the Atonemo x NTS hardware player. macOS 14+. Unofficial fan project.
 
-**Scope is deliberately locked (v1):** one widget family (`systemMedium`), two stations, three controls (`1`, `2`, `Play/Pause`), one status line. No artwork, no search, no menu bar UI, no extra widget sizes. Don't expand this without being asked.
+**Scope is deliberately locked:** two widget families (`systemMedium`, `systemLarge`), the two live channels plus the 16 mixtapes on the dial ring, play/pause on the dial cap, and a volume thumbwheel. No search, no menu bar UI, no other widget sizes. Don't expand this without being asked. See `docs/atonemo-redesign-2026-11-29/TRACKER.md` for the redesign.
 
 ## Commands
 
@@ -108,13 +108,17 @@ Every sandbox-scoped alternative (app groups, team-prefixed keychain access grou
 - `NTSLiveMetadataService` (host-only, from `nts.live/api/v2/live`) is fetched only *after* playback reaches `.playing`, and merged titles avoid bumping `metadataUpdatedAt` when unchanged. Two non-obvious requirements: the API returns **HTML-escaped** titles (`GOD&#039;S WAITING ROOM`), decoded at the boundary by `decodingHTMLEntities()` so escaped text never reaches shared state; and the request sets `.reloadIgnoringLocalCacheData`, because the response carries `Cache-Control: max-age=900` and `URLSession.shared` was observed replaying a 40-minute-old title into the widget. The endpoint also sits behind CloudFront, so the origin value itself can still lag.
 - `HostMediaControls` wires `MPRemoteCommandCenter` (play/pause/toggle, and next/previous track cycles between the two stations) and mirrors state into `MPNowPlayingInfoCenter`.
 
-The widget's visual layer derives a `WidgetStatus` (`idle`, `playing`, `paused`, `unavailable`) from `SharedPlayerState`: `lastError` present or `statusText == "Unavailable"` → unavailable; `isPlaying` → playing; station set but not playing → paused; else idle.
+The widget's visual layer derives a `TunerSnapshot` (`Shared/TunerChrome.swift`) from `SharedPlayerState`: `failed` when `statusText == "Unavailable"` or `lastError` is non-empty; `isConnecting` when `isPlaying` and `statusText` starts with `Connecting`, otherwise `isPlaying` follows the state. A live `dialedMixtape` falls back to Poolside, and volume goes through `clampedVolume`.
 
 ### Widget layout invariants
 
-The status line's symbol is aligned with `VerticalAlignment.firstLineCenter` (in `Shared/FirstLineCenterAlignment.swift`), which puts it on the **first** line's cap-height midpoint. `.firstTextBaseline` leaves a small glyph sitting on the baseline; `.center` drifts downward as soon as the title wraps to two lines. `FirstLineCenterAlignmentTests` asserts the symbol position is independent of line count and renders PNGs (path printed as `ALIGNMENT_RENDER:`) so the layout can be eyeballed.
+All faceplate geometry (plates, dial ring, the 16 glyph targets, the volume thumbwheel and its `+` / `−` targets) lives in one `FaceplateLayout` in `Shared/TunerChrome.swift`. The views draw from it and `FaceplateLayoutTests` asserts against it, so the tested frames are the rendered frames. Keep it that way: the volume targets once overlapped the 4 To The Floor glyph in `systemLarge` because geometry was computed in two places. The tests check that no volume target overlaps any glyph target in either size and that the medium wheel clears the widget's bottom-right corner.
 
-`.containerBackgroundRemovable(false)` and `.contentMarginsDisabled()` are on the widget configuration to stop the desktop/vibrant rendering path from replacing the custom gradient background and drifting the margins. The control row uses a weighted `GeometryReader` (`1 : 1 : 1.25`) rather than a flexible `HStack`, because the flexible layout let the play button expand and collapse the station buttons at runtime. Dark-mode inactive station fills/strokes are intentionally higher-contrast than they look "correct" in previews — vibrancy washes them out on the real desktop.
+Render paths are static drawing only: no timers, animations or I/O.
+
+`.containerBackgroundRemovable(false)` and `.contentMarginsDisabled()` are on the widget configuration to stop the desktop/vibrant rendering path from replacing the custom background and drifting the margins.
+
+`Shared/FirstLineCenterAlignment.swift` (and `FirstLineCenterAlignmentTests`) is left over from the pre-redesign status line; the faceplate does not use it.
 
 ## Identifiers
 
