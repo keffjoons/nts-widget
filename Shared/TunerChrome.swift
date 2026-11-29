@@ -116,14 +116,20 @@ struct TunerWidgetView: View {
 
     private var large: some View {
         GeometryReader { geo in
-            let reserved = Theme.gutter * 3 + 34 + 96
-            let dial = max(160, min(geo.size.width - Theme.gutter * 2, geo.size.height - reserved))
-            VStack(spacing: Theme.gutter) {
+            // Four gutters: top pad, gap after dial, gap after transport, bottom pad.
+            // Channel card is two rows (10pt padding + ~29pt content) and a 1pt rule ≈ 99pt;
+            // budget 102 so font-metric variance can't clip the bottom.
+            let pad = Theme.gutter
+            let transport: CGFloat = 34
+            let channels: CGFloat = 102
+            let reserved = pad * 4 + transport + channels
+            let dial = min(geo.size.width - pad * 2, geo.size.height - reserved)
+            VStack(spacing: pad) {
                 TunerDial(snapshot: snapshot, size: dial, showsIcons: revealIcons, actions: actions)
                 TunerTransport(snapshot: snapshot, actions: actions)
                 TunerChannels(snapshot: snapshot, actions: actions)
             }
-            .padding(Theme.gutter)
+            .padding(pad)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
     }
@@ -183,7 +189,7 @@ struct TunerDial: View {
             bead
 
             readout
-                .frame(width: max(72, centerRadius * 2 - 8))
+                .frame(width: max(80, centerRadius * 2 - 2))
 
             if actions.enabled {
                 Link(destination: actions.toggle) {
@@ -303,10 +309,11 @@ struct TunerDial: View {
                 .minimumScaleFactor(0.85)
 
             Text(detail)
-                .font(.system(size: size < 150 ? 11 : 12))
+                .font(.system(size: size < 150 ? 10 : 12))
                 .foregroundStyle(Theme.muted)
                 .lineLimit(isLive ? 1 : 4)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(isLive ? 0.5 : 0.8)
+                .allowsTightening(true)
                 .monospacedDigit()
         }
         .multilineTextAlignment(.center)
