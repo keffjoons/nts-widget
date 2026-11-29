@@ -298,7 +298,7 @@ final class RadioPlayerServiceTests: XCTestCase {
 
     // MARK: Live show rollover refresh
 
-    private static let referenceNow = Date(timeIntervalSince1970: 1_800_000_000)
+    fileprivate static let referenceNow = Date(timeIntervalSince1970: 1_800_000_000)
 
     private static func show(_ title: String, endingIn seconds: TimeInterval) -> NTSNowPlaying {
         var nowPlaying = NTSNowPlaying()
@@ -310,20 +310,20 @@ final class RadioPlayerServiceTests: XCTestCase {
 
     @MainActor
     private func makeLiveRefreshService(
-        metadata: StubMetadataService,
+        metadata: NTSLiveMetadataFetching,
         sleeper: ManualSleeper,
         engine: MockRadioPlaybackEngine,
         store: InMemorySharedPlayerStateStore,
-        reloader: MockWidgetReloader
+        reloader: MockWidgetReloader,
+        now: @escaping @Sendable () -> Date = { RadioPlayerServiceTests.referenceNow }
     ) -> RadioPlayerService {
-        let now = Self.referenceNow
-        return RadioPlayerService(
+        RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
             metadataService: metadata,
             initialState: .idle(),
-            now: { now },
+            now: now,
             sleep: { try await sleeper.sleep($0) }
         )
     }
@@ -521,6 +521,235 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(metadata.fetchCount, 2)
         XCTAssertEqual(sleeper.requestedWaits.count, 2)
         XCTAssertEqual(sleeper.cancelledCount, 1)
+    }
+
+    @MainActor
+    func testStalePlayingCallbackAfterPauseIsIgnored() async throws {
+        let metadata = StubMetadataService([Self.show("Show", endingIn: 600)])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        let sut = makeLiveRefreshService(metadata: metadata, sleeper: sleeper, engine: engine, store: store, reloader: reloader)
+
+        _ = try await sut.play(station: .nts1)
+        // `.playing` is emitted for the old generation, but its main-actor
+        // hop lands only after the user has already paused.
+        engine.simulateEngineState(.playing)
+        _ = try await sut.togglePlayback()
+        let reloads = reloader.reloadCallCount
+        let saves = store.savedStates.count
+        await drain { metadata.fetchCount > 0 || sleeper.isSleeping }
+
+        XCTAssertFalse(sut.currentState().isPlaying)
+        XCTAssertEqual(sut.currentState().statusText, "Paused")
+        XCTAssertEqual(metadata.fetchCount, 0)
+        XCTAssertTrue(sleeper.requestedWaits.isEmpty)
+        XCTAssertEqual(reloader.reloadCallCount, reloads)
+        XCTAssertEqual(store.savedStates.count, saves)
+    }
+
+    @MainActor
+    func testStalePlayingCallbackAfterSwitchIsIgnored() async throws {
+        let metadata = StubMetadataService([Self.show("Show", endingIn: 600)])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        let sut = makeLiveRefreshService(metadata: metadata, sleeper: sleeper, engine: engine, store: store, reloader: reloader)
+
+        _ = try await sut.play(station: .nts1)
+        engine.simulateEngineState(.playing) // NTS 1's, now stale
+        _ = try await sut.play(station: .nts2)
+        await drain { metadata.fetchCount > 0 || sleeper.isSleeping }
+
+        XCTAssertEqual(sut.currentState().currentStation, .nts2)
+        XCTAssertEqual(sut.currentState().statusText, "Connecting NTS 2")
+        XCTAssertEqual(metadata.fetchCount, 0)
+        XCTAssertTrue(sleeper.requestedWaits.isEmpty)
+
+        // The new stream's own `.playing` still starts exactly one loop.
+        await simulateAndDrain(engine, .playing)
+        await drain { sleeper.isSleeping }
+        XCTAssertEqual(sut.currentState().statusText, "Playing NTS 2")
+        XCTAssertEqual(metadata.fetchCount, 1)
+        XCTAssertEqual(sleeper.requestedWaits.count, 1)
+    }
+
+    @MainActor
+    func testPauseDuringInFlightFetchDropsTheResult() async throws {
+        let metadata = GatedMetadataService()
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        let sut = makeLiveRefreshService(metadata: metadata, sleeper: sleeper, engine: engine, store: store, reloader: reloader)
+
+        _ = try await sut.play(station: .nts1)
+        await simulateAndDrain(engine, .playing)
+        await drain { metadata.isFetching }
+        XCTAssertTrue(metadata.isFetching)
+
+        _ = try await sut.togglePlayback()
+        let reloads = reloader.reloadCallCount
+        let saves = store.savedStates.count
+        let snapshot = sut.currentState()
+
+        // The response arrives after the cancel: it must not be merged.
+        metadata.release(with: Self.show("Late Show", endingIn: 600))
+        for _ in 0..<100 {
+            await Task.yield()
+        }
+
+        XCTAssertEqual(metadata.fetchCount, 1)
+        XCTAssertNil(sut.currentState().nts1NowTitle)
+        XCTAssertEqual(sut.currentState(), snapshot)
+        XCTAssertEqual(reloader.reloadCallCount, reloads)
+        XCTAssertEqual(store.savedStates.count, saves)
+        XCTAssertTrue(sleeper.requestedWaits.isEmpty)
+    }
+
+    @MainActor
+    func testDeinitCancelsLiveRefresh() async throws {
+        let metadata = StubMetadataService([Self.show("Show", endingIn: 600)])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        weak var weakService: RadioPlayerService?
+
+        do {
+            let sut = makeLiveRefreshService(
+                metadata: metadata, sleeper: sleeper, engine: engine,
+                store: InMemorySharedPlayerStateStore(), reloader: MockWidgetReloader()
+            )
+            weakService = sut
+            _ = try await sut.play(station: .nts1)
+            await simulateAndDrain(engine, .playing)
+            await drain { sleeper.isSleeping }
+            XCTAssertTrue(sleeper.isSleeping)
+        }
+
+        // The sleeping loop holds only a weak reference, so dropping the last
+        // strong one deallocates the service and `deinit` cancels the loop.
+        await drain { sleeper.cancelledCount == 1 }
+        XCTAssertNil(weakService)
+        XCTAssertEqual(sleeper.cancelledCount, 1)
+        XCTAssertFalse(sleeper.isSleeping)
+        XCTAssertEqual(metadata.fetchCount, 1)
+    }
+
+    @MainActor
+    func testWhitespacePaddedUnchangedMetadataCausesNoWriteOrReload() async throws {
+        var clean = Self.show("Morning Show", endingIn: 120)
+        clean.nts1Location = "London"
+        clean.nts1NextTitle = "Afternoon Show"
+        var padded = clean
+        padded.nts1Title = "  Morning Show \n"
+        padded.nts1Location = "\tLondon  "
+        padded.nts1NextTitle = " Afternoon Show"
+        padded.nts2Title = "NTS 2 show  "
+        padded.nts2Location = "   "
+        let metadata = StubMetadataService([clean, padded])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        // An advancing clock: a spurious "changed" merge would re-stamp
+        // `metadataUpdatedAt` and show up as a write.
+        let clock = SteppingClock(start: Self.referenceNow)
+        let sut = makeLiveRefreshService(
+            metadata: metadata, sleeper: sleeper, engine: engine, store: store, reloader: reloader,
+            now: { clock.now() }
+        )
+
+        _ = try await sut.play(station: .nts1)
+        await simulateAndDrain(engine, .playing)
+        await drain { sleeper.isSleeping }
+        let reloads = reloader.reloadCallCount
+        let saves = store.savedStates.count
+        let snapshot = sut.currentState()
+        XCTAssertEqual(snapshot.nts1Location, "London")
+
+        sleeper.wake()
+        await drain { sleeper.requestedWaits.count == 2 }
+
+        XCTAssertEqual(metadata.fetchCount, 2)
+        XCTAssertEqual(sut.currentState(), snapshot)
+        XCTAssertEqual(reloader.reloadCallCount, reloads)
+        XCTAssertEqual(store.savedStates.count, saves)
+    }
+
+    @MainActor
+    func testFetchFailureWithExpiredStoredEndBacksOffFiveMinutes() async throws {
+        let unparseableEnd = DecodingError.dataCorrupted(
+            .init(codingPath: [], debugDescription: "end_timestamp is not ISO-8601")
+        )
+        let metadata = StubMetadataService(results: [
+            // Rollover pending: the fetch succeeds but the show already ended.
+            .success(Self.show("Ended Show", endingIn: -60)),
+            .failure(unparseableEnd),
+        ])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        let sut = makeLiveRefreshService(metadata: metadata, sleeper: sleeper, engine: engine, store: store, reloader: reloader)
+
+        _ = try await sut.play(station: .nts1)
+        await simulateAndDrain(engine, .playing)
+        await drain { sleeper.isSleeping }
+        XCTAssertEqual(sleeper.requestedWaits, [30], "successful, rollover pending: 30 s clamp")
+        let reloads = reloader.reloadCallCount
+        let saves = store.savedStates.count
+
+        sleeper.wake()
+        await drain { sleeper.requestedWaits.count == 2 }
+
+        XCTAssertEqual(metadata.fetchCount, 2)
+        XCTAssertEqual(sleeper.requestedWaits, [30, 300], "failed fetch, expired stored end: 5 min fallback")
+        XCTAssertEqual(sut.currentState().nts1NowTitle, "Ended Show", "old metadata is kept")
+        XCTAssertEqual(reloader.reloadCallCount, reloads)
+        XCTAssertEqual(store.savedStates.count, saves)
+    }
+
+    @MainActor
+    func testFetchFailureWithNoStoredEndBacksOffFiveMinutes() async throws {
+        let metadata = StubMetadataService(results: [.failure(URLError(.notConnectedToInternet))])
+        let sleeper = ManualSleeper()
+        let engine = MockRadioPlaybackEngine()
+        let sut = makeLiveRefreshService(
+            metadata: metadata, sleeper: sleeper, engine: engine,
+            store: InMemorySharedPlayerStateStore(), reloader: MockWidgetReloader()
+        )
+
+        _ = try await sut.play(station: .nts1)
+        await simulateAndDrain(engine, .playing)
+        await drain { sleeper.isSleeping }
+
+        XCTAssertEqual(sleeper.requestedWaits, [300])
+    }
+
+    func testLiveRefreshWaitAfterFetchFailure() {
+        let now = Self.referenceNow
+        let wait = { (end: Date?) in RadioPlayerService.liveRefreshWait(until: end, now: now, fetchFailed: true) }
+
+        XCTAssertEqual(wait(nil), 300, "no stored end")
+        XCTAssertEqual(wait(now.addingTimeInterval(-600)), 300, "expired stored end")
+        XCTAssertEqual(wait(now), 300, "stored end is now")
+        XCTAssertEqual(wait(now.addingTimeInterval(100)), 115, "future stored end still times the retry")
+        XCTAssertEqual(wait(now.addingTimeInterval(5)), 30)
+    }
+
+    func testNormalizedTrimsAndDropsBlankStrings() {
+        var raw = NTSNowPlaying()
+        raw.nts1Title = "  Show \n"
+        raw.nts2Location = "   "
+        raw.nts2NextTitle = "\tNext"
+
+        let normalized = RadioPlayerService.normalized(raw)
+
+        XCTAssertEqual(normalized.nts1Title, "Show")
+        XCTAssertNil(normalized.nts2Location)
+        XCTAssertEqual(normalized.nts2NextTitle, "Next")
     }
 
     func testLiveRefreshWaitClampsToThirtySecondsThroughFiveMinutes() {

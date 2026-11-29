@@ -9,8 +9,9 @@ import AppKit
 // with concave buttons on the left, the 16-mixtape knurled jog-wheel on the
 // right, and a side thumbwheel for volume. Every control is a `Link` to an
 // ntsradio:// URL handled by the host app — see Shared/WidgetAction.swift.
-// Everything here is static drawing: no timers, animations or I/O, because
-// render paths that do work have previously frozen the widget host.
+// Everything here is static drawing, because render paths that do work have
+// previously frozen the widget host. Render-path I/O (see `TunerArtwork`) is
+// local bundled artwork only (bundled PNG glyphs and named-image fallbacks; zero network I/O, timers, animations, or host IPC).
 
 // MARK: - Snapshot
 
@@ -86,8 +87,9 @@ struct TunerSnapshot: Equatable {
 /// Loads mixtape glyphs for the widget and the offscreen preview renderer.
 /// Prefers a bundled PNG (MixtapeIcons/ in the extension) over the asset catalog,
 /// because Image("name") can fail to resolve from Assets.car at widget runtime.
-/// This is the only I/O on the render path: synchronous reads of local, bundled
-/// PNG glyphs. No network I/O, timers, animations or host IPC.
+/// This is the only I/O on the render path: synchronous reads of the PNGs,
+/// then `Bundle.image(forResource:)` / `NSImage(named:)` from local bundles —
+/// local bundled artwork only (bundled PNG glyphs and named-image fallbacks; zero network I/O, timers, animations, or host IPC).
 enum TunerArtwork {
     /// Set by the preview renderer, which has no compiled asset catalog.
     static var directory: URL?

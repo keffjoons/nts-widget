@@ -9,7 +9,9 @@ Track: `track-26b-nts-widget-live-refresh-and-relaunch`. Branch: `feat/nts-widge
 - [x] `FaceplateLayout`: `+` / `−` labels clamped inside their targets; medium mixtape targets pairwise disjoint
 - [x] Render-path I/O wording aligned in `Shared/TunerChrome.swift` and `CLAUDE.md`
 - [x] Unit tests: `RadioPlayerServiceTests` (rollover, dedupe, cancellation on pause / failure / mixtape / live-to-live switch / stall, wait clamping) and `FaceplateLayoutTests` (disjoint keys, label containment)
-- [x] `xcodebuild test` passes (79 tests, 0 failures, 0 skips)
+- [x] Evaluator repair pass: fail-closed process stop, entitlement verification, mtime + install-time launch check, `playbackGeneration`, 300 s failure fallback, metadata trimming
+- [x] Unit tests for the repair pass: stale `.playing` after pause / switch, in-flight fetch cancelled, `deinit` cancellation, whitespace-padded unchanged metadata, failed fetch with expired / absent stored end
+- [x] `xcodebuild test` passes (88 tests, 0 failures, 0 skips)
 - [x] Installed with `scripts/build-install.sh`; relaunch, codesign and pluginkit receipts below
 - [x] Previews rendered (6 PNGs at 2x, listed below)
 - [ ] Manual check on the installed widget (`MANUAL_TEST_PLAN.md`: preconditions and "Live show rollover")
@@ -18,20 +20,23 @@ Track: `track-26b-nts-widget-live-refresh-and-relaunch`. Branch: `feat/nts-widge
 
 The desktop widget kept showing stale behaviour after a reinstall because the old host process survived the bundle swap. The script now:
 
-1. Builds Release, ad-hoc signed (`CODE_SIGN_IDENTITY=-`).
-2. Records the running host and extension PIDs, sends `pkill -x` to both (each `|| true`) and waits up to 3 s for those PIDs to exit. Survivors get `SIGKILL` and another 3 s; if any is still alive the script exits 1 **before** touching the bundle.
-3. Takes an install timestamp, sleeps 1 s (so anything launched afterwards has a strictly later 1 s `lstart`), runs `rm -rf "/Applications/NTS Radio.app"` and `ditto`, then removes the temporary `build/` directory.
-4. Runs `lsregister -f -R`, then `open -g`.
-5. Waits for an `NTSWidgetHost` PID that is **not** one of the old PIDs and whose executable (`ps -o comm=`) is exactly `/Applications/NTS Radio.app/Contents/MacOS/NTSWidgetHost`. It exits 1 if none appears, or if that host's `lstart` is not strictly after the install timestamp. The install timestamp is the reference rather than the binary mtime, because `ditto` preserves the build's mtime.
+1. Builds Release, ad-hoc signed (`CODE_SIGN_IDENTITY=-`) with `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`, so Xcode adds no `get-task-allow`. If `codesign -d --entitlements :-` still shows it on either bundle, the extension is re-signed with `NTSWidgetExtension/NTSWidgetExtension.entitlements` and then the host with the empty `NTSWidgetHost/NTSWidgetHost.entitlements` (`codesign --force --sign -`).
+2. Lists running hosts and extensions with a fail-closed `list_pids` helper: `pgrep` exit 0 gives PIDs, exit 1 gives none, exit 2 or higher aborts the script with exit 1. It logs the exact `OLD_PIDS` it stops, sends `SIGTERM` and polls `list_pids` (never `kill -0`, which also fails with `EPERM` for a live process) for up to 3 s. Survivors get `SIGKILL` and another 3 s, and the script exits 1 if any remain.
+3. Takes an install timestamp, sleeps 1 s (so anything launched afterwards has a strictly later 1 s `lstart`), checks again that **zero** `NTSWidgetHost` / `NTSWidgetExtension` processes exist (exit 1 if any survived or respawned), then runs `rm -rf "/Applications/NTS Radio.app"` and `ditto`, and removes the temporary `build/` directory.
+4. Fails unless `codesign --verify --deep --strict` passes, the installed host's entitlements are empty and the extension's are exactly `com.apple.security.app-sandbox = true`.
+5. Waits until the wall clock is past the installed binary's mtime second, then runs `lsregister -f -R` and `open -g`.
+6. Waits for an `NTSWidgetHost` PID that is **not** one of the old PIDs and whose executable (`ps -ww -o comm=`) is exactly `/Applications/NTS Radio.app/Contents/MacOS/NTSWidgetHost`. It converts that host's `lstart` with `TZ=UTC LC_ALL=C` on both `ps` and `date -j`, so DST cannot skew it, and exits 1 unless the start epoch is strictly after **both** the install timestamp and the binary mtime.
 
 ## Live show rollover refresh
 
 Before this change, live metadata was fetched once, when playback reached `.playing`. If a show ended mid-listen, the widget kept showing it until the next tap.
 
 - After that first fetch, while a live channel (`.nts1` / `.nts2`) is still playing, the host's metadata `Task` sleeps and fetches again.
-- Wait = active channel's end (`nts1End` / `nts2End`) − now + 15 s, clamped to 30–300 s. A missing (absent or `null`) end time means 300 s. An `end_timestamp` that is present but not valid ISO-8601 does **not** decode to `nil`: `decodeIfPresent(Date.self)` with `.iso8601` throws, so the whole fetch fails. The loop logs it, keeps the existing metadata unchanged (no write, no reload), and schedules the next attempt from the previously stored end time: 30 s if that show has already ended, 300 s if there was none. The 30 s floor stops a tight loop while the API is still reporting a show that has already ended.
+- Wait = active channel's end (`nts1End` / `nts2End`) − now + 15 s, clamped to 30–300 s. A missing (absent or `null`) end time means 300 s. An `end_timestamp` that is present but not valid ISO-8601 does **not** decode to `nil`: `decodeIfPresent(Date.self)` with `.iso8601` throws, so the whole fetch fails. The loop logs it, keeps the existing metadata unchanged (no write, no reload), and schedules the next attempt from the previously stored end time if it is still in the future, otherwise after the 300 s fallback (absent or already-expired stored end). The 30 s floor is reserved for a *successful* fetch whose active show has already ended or ends within 15 s: the feed just hasn't rolled over yet.
+- Fetched strings are trimmed (whitespace-only becomes `nil`) in `RadioPlayerService` before `merged(with:)`, matching the already-trimmed stored state, so a padded but identical response is not a change.
 - Results go through the existing `merged(with:)` + `isEquivalent` path. A real rollover costs exactly one write and one widget reload. Unchanged metadata costs none.
 - Pause, engine failure, `transitionToError`, any new `play(station:)` (live-to-live switches and mixtapes alike), an engine `.connecting` transition (a stalled or rebuffering stream) and `deinit` cancel the task. Only `.playing` starts a new one, so at most one loop exists and a stalled stream never keeps polling. Mixtapes keep their single fetch and never schedule another.
+- A monotonic `playbackGeneration` is bumped on every `play(station:)` (including switches), pause, `transitionToError` and engine `.failed`. Engine callbacks are stamped with the generation current when they were emitted (lock-protected, since the engine can emit off the main actor), and the metadata loop with the one current when it started. A stale `.playing` that reaches the main actor after a pause or switch is dropped, and a fetch that returns after cancellation or a generation change writes nothing and reloads nothing. The loop holds `self` weakly across the fetch and the sleep, so `deinit` can run and cancel it.
 - `now` and `sleep` are injected (`{ Date() }`, `Task.sleep(for:)` by default), so tests drive the loop with no real waiting.
 - **Process split unchanged.** The loop runs only in the host. The widget extension, `NTSWidgetProvider` and the render paths still do no network fetches, no state writes and no timers.
 
@@ -39,19 +44,22 @@ Before this change, live metadata was fetched once, when playback reached `.play
 
 | Check | Result |
 | --- | --- |
-| `xcodebuild test` | 79 tests, 0 failures, 0 skips |
-| Install timestamp | Sun Nov 29 18:02:42 GMT 2026 |
-| Installed binary mtime (`NTS Radio.app/Contents/MacOS/NTSWidgetHost`) | Sun Nov 29 18:02:40 GMT 2026 (preserved by `ditto`) |
-| Relaunched host | PID 19567, `lstart` Sun Nov 29 18:02:43 2026, executable path matches the installed binary |
-| Replaced host | PID 15311 from the previous install run, stopped by the script |
-| `codesign --verify --deep --strict` | Pass, exit code 0 |
-| `pluginkit -m -i <extension bundle id>` (`AppConstants.widgetExtensionBundleIdentifier`) | Extension version 1.0.2 registered (1 plug-in) |
+| `xcodebuild test` | 88 tests, 0 failures, 0 skips |
+| Old processes stopped | `stopped old processes: 53697 53714` |
+| Installed entitlements | host `{}`, extension `{"com.apple.security.app-sandbox":true}` (0 `get-task-allow`) |
+| `codesign --verify --deep --strict` | Pass (`CODESIGN_VERIFY_OK`) |
+| Install timestamp | Sun Nov 29 18:42:36 UTC 2026 (1795977756) |
+| Installed binary mtime (`/Applications/NTS Radio.app/Contents/MacOS/NTSWidgetHost`) | Sun Nov 29 18:42:35 UTC 2026 (1795977755) |
+| Relaunched host | PID 54540, `lstart` Sun Nov 29 18:42:38 2026 UTC (1795977758), not in stopped old processes; executable path `/Applications/NTS Radio.app/Contents/MacOS/NTSWidgetHost` matches the installed binary; start epoch strictly after both the install timestamp and the binary mtime |
+| `pluginkit -m -i com.calebsmiler.NTSWidget.NTSWidgetExtension` | `com.calebsmiler.NTSWidget.NTSWidgetExtension(1.0.2)` registered (1 plug-in) |
+| DiagnosticReports | 0 new crashes |
+| Previews | 6 PNGs rendered at 2x into `docs/live-refresh-relaunch-2026-11-29/previews/` (mtimes postdating `Shared/TunerChrome.swift`) |
 
-A new PID, running the installed binary, started strictly after the install timestamp, is the check `build-install.sh` enforces. Before the first run of the script, PID 20198 from 11:48 was still serving the widget from a build that predated the bundle swap. That stale host is the reason the script now stops the old processes first.
+A new PID, running the installed binary, started strictly after both the install timestamp and the binary mtime, is the check `build-install.sh` enforces. Before the first run of the script, PID 20198 from 11:48 was still serving the widget from a build that predated the bundle swap. That stale host is the reason the script now stops the old processes first.
 
 ## Previews
 
-Six 2x PNG renders in [`previews/`](previews/):
+Six 2x PNG renders in [`previews/`](previews/), all with mtimes postdating `Shared/TunerChrome.swift`:
 
 | File | Family | Pixels (points) | State |
 | --- | --- | --- | --- |

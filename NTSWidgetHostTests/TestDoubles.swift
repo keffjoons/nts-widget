@@ -121,15 +121,19 @@ final class MockPlaybackController: PlaybackControlling {
     }
 }
 
-/// Returns canned live metadata in order, repeating the last response.
+/// Returns canned live metadata (or errors) in order, repeating the last one.
 final class StubMetadataService: NTSLiveMetadataFetching, @unchecked Sendable {
     private let lock = NSLock()
-    private var responses: [NTSNowPlaying]
+    private var responses: [Result<NTSNowPlaying, Error>]
     private var _fetchCount = 0
 
-    init(_ responses: [NTSNowPlaying]) {
-        precondition(!responses.isEmpty)
-        self.responses = responses
+    convenience init(_ responses: [NTSNowPlaying]) {
+        self.init(results: responses.map { .success($0) })
+    }
+
+    init(results: [Result<NTSNowPlaying, Error>]) {
+        precondition(!results.isEmpty)
+        self.responses = results
     }
 
     var fetchCount: Int {
@@ -137,10 +141,46 @@ final class StubMetadataService: NTSLiveMetadataFetching, @unchecked Sendable {
     }
 
     func fetchNowPlaying() async throws -> NTSNowPlaying {
-        lock.withLock {
+        let result = lock.withLock {
             _fetchCount += 1
             return responses.count > 1 ? responses.removeFirst() : responses[0]
         }
+        return try result.get()
+    }
+}
+
+/// A fetch that suspends until the test calls `release(with:)`. It ignores
+/// task cancellation on purpose, like a URLSession response that is already
+/// in flight, so tests prove the service itself drops the late result.
+final class GatedMetadataService: NTSLiveMetadataFetching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: CheckedContinuation<NTSNowPlaying, Error>?
+    private var _fetchCount = 0
+
+    var fetchCount: Int {
+        lock.withLock { _fetchCount }
+    }
+
+    var isFetching: Bool {
+        lock.withLock { pending != nil }
+    }
+
+    func fetchNowPlaying() async throws -> NTSNowPlaying {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.withLock {
+                _fetchCount += 1
+                pending = continuation
+            }
+        }
+    }
+
+    func release(with nowPlaying: NTSNowPlaying) {
+        let continuation = lock.withLock {
+            let continuation = pending
+            pending = nil
+            return continuation
+        }
+        continuation?.resume(returning: nowPlaying)
     }
 }
 
@@ -177,5 +217,23 @@ final class ManualSleeper {
         pending = nil
         cancelledCount += 1
         continuation.resume(throwing: CancellationError())
+    }
+}
+
+/// A clock that moves forward one second on every read, so a merge that
+/// re-stamps `metadataUpdatedAt` is visible as a state change.
+final class SteppingClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(start: Date) {
+        current = start
+    }
+
+    func now() -> Date {
+        lock.withLock {
+            current = current.addingTimeInterval(1)
+            return current
+        }
     }
 }
