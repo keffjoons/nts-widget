@@ -86,6 +86,8 @@ struct TunerSnapshot: Equatable {
 /// Loads mixtape glyphs for the widget and the offscreen preview renderer.
 /// Prefers a bundled PNG (MixtapeIcons/ in the extension) over the asset catalog,
 /// because Image("name") can fail to resolve from Assets.car at widget runtime.
+/// This is the only I/O on the render path: synchronous reads of local, bundled
+/// PNG glyphs. No network I/O, timers, animations or host IPC.
 enum TunerArtwork {
     /// Set by the preview renderer, which has no compiled asset catalog.
     static var directory: URL?
@@ -203,6 +205,13 @@ struct FaceplateLayout {
     static let volumeHitOverlap: CGFloat = 10
     /// Minimum horizontal gap between the volume targets and any mixtape key.
     static let volumeKeyClearance: CGFloat = 2
+    /// Minimum gap between neighbouring mixtape tap targets.
+    static let mixtapeKeyGap: CGFloat = 0.5
+    /// Preferred inset of the silkscreened + / − from the plate edge.
+    static let volumeLabelInset: CGFloat = 7
+    /// Roughly half an 8 pt + / − glyph, so the whole glyph (not just its
+    /// centre) stays inside the volume targets.
+    static let volumeLabelHalfWidth: CGFloat = 3
 
     let size: CGSize
     /// Distance from the faceplate's bottom edge that the thumbwheel must stay
@@ -240,7 +249,16 @@ struct FaceplateLayout {
     var dialSide: CGFloat { min(dialFrame.width, dialFrame.height) }
     var dialScale: CGFloat { dialSide / 148 }
     var mixtapeIconSize: CGFloat { min(16, max(11, dialSide * 0.08)) }
-    var mixtapeKeySide: CGFloat { mixtapeIconSize + 8 }
+    /// Square tap target of a glyph: the icon plus padding, trimmed where the
+    /// ring is tight (medium) so neighbouring `Link`s never overlap. Adjacent
+    /// keys are the closest pair, so their axis-aligned gap bounds the side.
+    var mixtapeKeySide: CGFloat {
+        let centers = Station.atonemoDialOrder.indices.map(mixtapeKeyCenter(at:))
+        let tightest = zip(centers, centers.dropFirst() + centers.prefix(1))
+            .map { max(abs($0.x - $1.x), abs($0.y - $1.y)) }
+            .min() ?? .infinity
+        return min(mixtapeIconSize + 8, tightest - Self.mixtapeKeyGap)
+    }
     var ringRadius: CGFloat { dialSide / 2 - dialSide * 0.06 - mixtapeIconSize / 2 }
     var jogRadius: CGFloat { ringRadius - mixtapeIconSize / 2 - dialSide * 0.04 }
     var dialCenter: CGPoint { CGPoint(x: dialFrame.width / 2, y: dialFrame.height / 2) }
@@ -290,6 +308,22 @@ struct FaceplateLayout {
 
     var volumeDownFrame: CGRect {
         volumeUpFrame.offsetBy(dx: 0, dy: volumeHitHeight)
+    }
+
+    /// Centres of the silkscreened + / −. Normally `volumeLabelInset` in from
+    /// the plate edge, but pushed right on narrow widgets (where
+    /// `volumeHitMinX` moves right to clear the ring) so each label stays
+    /// inside its own tap target, never past `plateEdge`.
+    var volumeLabelX: CGFloat {
+        min(plateEdge, max(plateEdge - Self.volumeLabelInset, volumeHitMinX + Self.volumeLabelHalfWidth))
+    }
+
+    var volumeUpLabelCenter: CGPoint {
+        CGPoint(x: volumeLabelX, y: wheelCenter.y - wheelRadius * 0.55)
+    }
+
+    var volumeDownLabelCenter: CGPoint {
+        CGPoint(x: volumeLabelX, y: wheelCenter.y + wheelRadius * 0.55)
     }
 }
 
@@ -776,15 +810,13 @@ private struct VolumeThumbwheelControls: View {
     let actions: TunerActions
 
     var body: some View {
-        let center = layout.wheelCenter
-        let radius = layout.wheelRadius
         let up = layout.volumeUpFrame
         let down = layout.volumeDownFrame
 
         ZStack(alignment: .topLeading) {
             Group {
-                Text("+").position(x: layout.plateEdge - 7, y: center.y - radius * 0.55)
-                Text("−").position(x: layout.plateEdge - 7, y: center.y + radius * 0.55)
+                Text("+").position(layout.volumeUpLabelCenter)
+                Text("−").position(layout.volumeDownLabelCenter)
             }
             .font(.system(size: 8, weight: .semibold))
             .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))

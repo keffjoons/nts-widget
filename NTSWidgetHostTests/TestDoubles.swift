@@ -120,3 +120,62 @@ final class MockPlaybackController: PlaybackControlling {
         state
     }
 }
+
+/// Returns canned live metadata in order, repeating the last response.
+final class StubMetadataService: NTSLiveMetadataFetching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var responses: [NTSNowPlaying]
+    private var _fetchCount = 0
+
+    init(_ responses: [NTSNowPlaying]) {
+        precondition(!responses.isEmpty)
+        self.responses = responses
+    }
+
+    var fetchCount: Int {
+        lock.withLock { _fetchCount }
+    }
+
+    func fetchNowPlaying() async throws -> NTSNowPlaying {
+        lock.withLock {
+            _fetchCount += 1
+            return responses.count > 1 ? responses.removeFirst() : responses[0]
+        }
+    }
+}
+
+/// Stands in for `Task.sleep`: records each requested wait and suspends until
+/// the test calls `wake()`, or throws if the sleeping task is cancelled.
+@MainActor
+final class ManualSleeper {
+    private(set) var requestedWaits: [TimeInterval] = []
+    private(set) var cancelledCount = 0
+    private var pending: CheckedContinuation<Void, Error>?
+
+    var isSleeping: Bool { pending != nil }
+
+    func sleep(_ seconds: TimeInterval) async throws {
+        requestedWaits.append(seconds)
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { pending = $0 }
+        } onCancel: {
+            Task { @MainActor in self.cancelPending() }
+        }
+    }
+
+    func wake() {
+        let continuation = pending
+        pending = nil
+        continuation?.resume()
+    }
+
+    private func cancelPending() {
+        guard let continuation = pending else {
+            return
+        }
+        pending = nil
+        cancelledCount += 1
+        continuation.resume(throwing: CancellationError())
+    }
+}

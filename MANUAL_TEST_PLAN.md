@@ -10,6 +10,13 @@ installed widget can show.
 - `./scripts/build-install.sh` has installed `/Applications/NTS Radio.app`.
 - `pluginkit -m -i com.calebsmiler.NTSWidget.NTSWidgetExtension` prints the extension.
 - `pgrep -fl "NTS Radio.app"` shows the host after `open -a "/Applications/NTS Radio.app"`.
+- The running host is the freshly installed build: `build-install.sh` stops the
+  old host and extension first (exiting 1 if either survives `SIGKILL`) and
+  ends with `ok: host pid … started after the install`. To check by hand,
+  `ps -o comm=,lstart= -p "$(pgrep -x NTSWidgetHost)"` must show
+  `/Applications/NTS Radio.app/Contents/MacOS/NTSWidgetHost` and a start time
+  after you reinstalled. Don't compare against the binary's mtime: `ditto`
+  keeps the build's mtime, so it can predate the install.
 
 ## Widget add
 
@@ -48,6 +55,24 @@ Run each in both medium and large.
 3. Quit and relaunch the host while playing: the widget shows paused and audio
    does not auto-start.
 4. Media keys / Control Center play-pause and next/previous work.
+
+## Live show rollover
+
+1. Play NTS 1 a few minutes before the current show's end time.
+2. Without touching the widget, confirm the show title rolls over to the next
+   show shortly after the scheduled end. The first re-fetch is 15 s after the
+   end (never sooner than 30 s from the previous fetch). If the API still
+   reports the ended show, or the fetch fails (network error, or an
+   `end_timestamp` that isn't valid ISO-8601, which fails the whole decode
+   rather than reading as "no end time"), the widget keeps the old title and
+   retries every 30 s. So expect the rollover within roughly 15–45 s of the
+   end, and occasionally later while CloudFront lags. With no end time at all
+   the host re-fetches every 5 min.
+3. Pause, switch to a mixtape, or let the stream stall (status shows
+   `Connecting`): no further live metadata fetches happen until audio is
+   playing again
+   (`log stream --predicate 'category == "RadioPlayerService"'` shows no
+   new `live metadata refresh` lines).
 
 ## Failure path
 

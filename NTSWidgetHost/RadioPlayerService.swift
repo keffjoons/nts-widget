@@ -16,18 +16,35 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private let widgetReloader: WidgetReloading
     private let metadataService: NTSLiveMetadataFetching
     private var pendingStation: Station?
+    private let now: @Sendable () -> Date
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    /// The metadata fetch for the current playback, which keeps re-fetching
+    /// at each show rollover while a live channel plays. `nonisolated(unsafe)`
+    /// only so `deinit` can cancel it; it is otherwise touched on the main actor.
+    nonisolated(unsafe) private var metadataTask: Task<Void, Never>?
+
+    /// Re-fetch this long after the active show's scheduled end, giving the
+    /// API (behind CloudFront) a moment to roll over to the next show.
+    nonisolated static let rolloverGrace: TimeInterval = 15
+    /// Never re-fetch sooner than 30 s (a just-ended show the API has not yet
+    /// rolled over) nor later than 5 min (also the fallback with no end time).
+    nonisolated static let liveRefreshInterval: ClosedRange<TimeInterval> = 30...300
 
     init(
         engine: RadioPlaybackEngine = AVPlayerEngine(),
         stateStore: SharedPlayerStateStoring = SharedPlayerStateFileStore(),
         widgetReloader: WidgetReloading = WidgetReloader(),
         metadataService: NTSLiveMetadataFetching = NTSLiveMetadataService(),
-        initialState: SharedPlayerState? = nil
+        initialState: SharedPlayerState? = nil,
+        now: @escaping @Sendable () -> Date = { Date() },
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         self.engine = engine
         self.stateStore = stateStore
         self.widgetReloader = widgetReloader
         self.metadataService = metadataService
+        self.now = now
+        self.sleep = sleep
         self.state = RadioPlayerService.launchState(
             initialState: initialState,
             stateStore: stateStore,
@@ -44,6 +61,25 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 self.handleEngineState(engineState)
             }
         }
+    }
+
+    deinit {
+        metadataTask?.cancel()
+    }
+
+    /// How long to wait before re-fetching live metadata: until
+    /// `rolloverGrace` after `end`, clamped to `liveRefreshInterval`, or the
+    /// upper bound when the show has no (parseable) end time.
+    nonisolated static func liveRefreshWait(until end: Date?, now: Date) -> TimeInterval {
+        let bounds = liveRefreshInterval
+        guard let end else {
+            return bounds.upperBound
+        }
+        let wait = end.timeIntervalSince(now) + rolloverGrace
+        guard wait.isFinite else {
+            return bounds.upperBound
+        }
+        return min(bounds.upperBound, max(bounds.lowerBound, wait))
     }
 
     private static func launchState(
@@ -77,6 +113,9 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             return try await togglePlayback()
         }
         pendingStation = station
+        // Restarted once the new stream reaches `.playing`; a mixtape never
+        // restarts the live loop.
+        cancelMetadataRefresh()
         if !station.isLive {
             state.dialedMixtape = station
         }
@@ -107,6 +146,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
         if state.isPlaying {
             engine.pause()
+            cancelMetadataRefresh()
 
             applyWithMetadata(
                 currentStation: state.currentStation,
@@ -146,6 +186,9 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         case .idle:
             return
         case .connecting:
+            // A stalled or switching stream must not keep polling; `.playing`
+            // restarts the loop once audio is actually flowing again.
+            cancelMetadataRefresh()
             let station = pendingStation ?? state.currentStation
             applyWithMetadata(
                 currentStation: station,
@@ -161,8 +204,9 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 statusText: station.map { "Playing \($0.displayName)" } ?? "Playing",
                 lastError: nil
             )
-            fetchAndPersistMetadata()
+            refreshMetadata()
         case .paused:
+            cancelMetadataRefresh()
             if !state.isPlaying, (state.lastError ?? "").isEmpty == false {
                 return
             }
@@ -174,6 +218,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 lastError: nil
             )
         case .failed(let message):
+            cancelMetadataRefresh()
             applyWithMetadata(
                 currentStation: state.currentStation,
                 isPlaying: false,
@@ -185,6 +230,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
     private func transitionToError(_ error: Error) -> SharedPlayerState {
         logger.error("transitionToError message=\(error.localizedDescription, privacy: .public)")
+        cancelMetadataRefresh()
 
         applyWithMetadata(
             currentStation: state.currentStation,
@@ -252,26 +298,55 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         apply(newState)
     }
 
-    private func fetchAndPersistMetadata() {
-        Task { [weak self] in
-            guard let self else {
-                return
-            }
-
-            do {
-                let nowPlaying = try await metadataService.fetchNowPlaying()
-                await MainActor.run {
-                    self.mergeMetadata(nowPlaying)
+    /// Fetches live metadata once playback is up. While a live channel keeps
+    /// playing, it then sleeps until just after the active show's end and
+    /// fetches again, so the widget rolls over to the next show on its own.
+    /// Unchanged metadata is deduped by `mergeMetadata`/`apply`, so an idle
+    /// refresh costs no write and no widget reload. Host-only: the widget
+    /// extension never fetches.
+    private func refreshMetadata() {
+        cancelMetadataRefresh()
+        metadataTask = Task { [weak self, metadataService, sleep] in
+            while !Task.isCancelled {
+                do {
+                    let nowPlaying = try await metadataService.fetchNowPlaying()
+                    guard !Task.isCancelled else {
+                        return
+                    }
+                    self?.mergeMetadata(nowPlaying)
+                } catch {
+                    self?.logger.debug("metadata fetch skipped error=\(error.localizedDescription, privacy: .public)")
                 }
-            } catch {
-                logger.debug("metadata fetch skipped error=\(error.localizedDescription, privacy: .public)")
+
+                guard !Task.isCancelled, let wait = self?.nextLiveRefreshWait() else {
+                    return
+                }
+                self?.logger.log("live metadata refresh in \(wait, privacy: .public)s")
+                do {
+                    try await sleep(wait)
+                } catch {
+                    return // cancelled
+                }
             }
         }
     }
 
-    @MainActor
+    /// The wait before the next live re-fetch, or nil when the loop should
+    /// stop because nothing live is playing.
+    private func nextLiveRefreshWait() -> TimeInterval? {
+        guard state.isPlaying, let station = state.currentStation, station.isLive else {
+            return nil
+        }
+        return Self.liveRefreshWait(until: state.end(for: station), now: now())
+    }
+
+    private func cancelMetadataRefresh() {
+        metadataTask?.cancel()
+        metadataTask = nil
+    }
+
     private func mergeMetadata(_ nowPlaying: NTSNowPlaying) {
-        let updated = state.merged(with: nowPlaying)
+        let updated = state.merged(with: nowPlaying, refreshedAt: now())
         guard updated != state else {
             return
         }

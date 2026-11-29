@@ -31,7 +31,7 @@ Run a single test with `-only-testing:NTSWidgetHostTests/<Class>/<method>`. The 
 
 ### Verifying the installed widget
 
-Xcode rebuilds are *not* enough — the desktop widget can keep running stale code and a stale copy from `/Applications`:
+Xcode rebuilds are *not* enough — the desktop widget can keep running stale code and a stale copy from `/Applications`. `./scripts/build-install.sh` does the whole cycle: it stops the old host and extension, reinstalls, re-registers, relaunches, and fails unless the new host PID started after the installed binary's mtime. By hand:
 
 ```bash
 rm -rf "/Applications/NTS Radio.app"
@@ -106,15 +106,16 @@ Every sandbox-scoped alternative (app groups, team-prefixed keychain access grou
 - `apply(_:)` dedupes equivalent states (ignoring `updatedAt`) before persisting and reloading. **Fire at most one widget reload per meaningful transition** — chronod budgets reloads, and bursts cause *later* provider runs, not sooner. `WidgetReloader` calls only `reloadTimelines(ofKind:)`, never also `reloadAllTimelines()`.
 - On host launch, a persisted `isPlaying == true` is normalized to paused so a cold launch or rebuild never auto-starts audio.
 - `NTSLiveMetadataService` (host-only, from `nts.live/api/v2/live`) is fetched only *after* playback reaches `.playing`, and merged titles avoid bumping `metadataUpdatedAt` when unchanged. Two non-obvious requirements: the API returns **HTML-escaped** titles (`GOD&#039;S WAITING ROOM`), decoded at the boundary by `decodingHTMLEntities()` so escaped text never reaches shared state; and the request sets `.reloadIgnoringLocalCacheData`, because the response carries `Cache-Control: max-age=900` and `URLSession.shared` was observed replaying a 40-minute-old title into the widget. The endpoint also sits behind CloudFront, so the origin value itself can still lag.
+- While a live channel plays, `RadioPlayerService` keeps one cancellable host-side `Task` that re-fetches metadata 15 s after the active show's `nts1End` / `nts2End`, clamped to 30 s–5 min (5 min when there is no end time), so the widget rolls over to the next show without a tap. Unchanged results are deduped (no write, no reload). Pause, failure, any station switch (live-to-live included), mixtape playback, an engine `.connecting` stall and `deinit` cancel it; only `.playing` starts a new one. An `end_timestamp` that isn't valid ISO-8601 makes the whole fetch throw (it does not decode to `nil`), so the old metadata stays and the next try is timed off the stored end. `now` and `sleep` are injected for tests. This loop lives only in the host; the extension never fetches.
 - `HostMediaControls` wires `MPRemoteCommandCenter` (play/pause/toggle, and next/previous track cycles between the two stations) and mirrors state into `MPNowPlayingInfoCenter`.
 
 The widget's visual layer derives a `TunerSnapshot` (`Shared/TunerChrome.swift`) from `SharedPlayerState`: `failed` when `statusText == "Unavailable"` or `lastError` is non-empty; `isConnecting` when `isPlaying` and `statusText` starts with `Connecting`, otherwise `isPlaying` follows the state. A live `dialedMixtape` falls back to Poolside, and volume goes through `clampedVolume`.
 
 ### Widget layout invariants
 
-All faceplate geometry (plates, dial ring, the 16 glyph targets, the volume thumbwheel and its `+` / `−` targets) lives in one `FaceplateLayout` in `Shared/TunerChrome.swift`. The views draw from it and `FaceplateLayoutTests` asserts against it, so the tested frames are the rendered frames. Keep it that way: the volume targets once overlapped the 4 To The Floor glyph in `systemLarge` because geometry was computed in two places. The tests check that no volume target overlaps any glyph target in either size and that the medium wheel clears the widget's bottom-right corner.
+All faceplate geometry (plates, dial ring, the 16 glyph targets, the volume thumbwheel and its `+` / `−` targets) lives in one `FaceplateLayout` in `Shared/TunerChrome.swift`. The views draw from it and `FaceplateLayoutTests` asserts against it, so the tested frames are the rendered frames. Keep it that way: the volume targets once overlapped the 4 To The Floor glyph in `systemLarge` because geometry was computed in two places. The tests check that no volume target overlaps any glyph target in either size, that the 16 glyph targets are pairwise disjoint (`mixtapeKeySide` trims itself where the medium ring is tight), that the printed `+` / `−` stay inside their own targets on narrow `systemLarge` widths, and that the medium wheel clears the widget's bottom-right corner.
 
-Render paths are static drawing only: no timers, animations or I/O.
+Render paths are static drawing only: the only I/O is `TunerArtwork` reading local, bundled PNG glyphs. No network I/O, timers, animations or host IPC.
 
 `.containerBackgroundRemovable(false)` and `.contentMarginsDisabled()` are on the widget configuration to stop the desktop/vibrant rendering path from replacing the custom background and drifting the margins.
 

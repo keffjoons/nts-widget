@@ -158,6 +158,50 @@ final class FaceplateLayoutTests: XCTestCase {
         }
     }
 
+    /// Overlapping glyph `Link`s steal each other's taps, so every pair of the
+    /// 16 medium targets must be disjoint at any plausible width.
+    func testMediumMixtapeKeysArePairwiseDisjoint() {
+        for width in stride(from: 300, through: 380, by: 1) {
+            let layout = FaceplateLayout(widgetSize: CGSize(width: CGFloat(width), height: 148), family: .systemMedium)
+            let keys = layout.mixtapeKeyFrames
+            XCTAssertEqual(keys.count, 16)
+            for i in keys.indices {
+                for j in keys.indices where j > i {
+                    XCTAssertTrue(
+                        keys[i].intersection(keys[j]).isNull,
+                        "medium \(width): key \(i) \(keys[i]) overlaps key \(j) \(keys[j])"
+                    )
+                }
+            }
+        }
+    }
+
+    func testLargeMixtapeKeysKeepTheirFullSize() {
+        XCTAssertEqual(large.mixtapeKeySide, large.mixtapeIconSize + 8)
+    }
+
+    /// Narrow large widths push `volumeHitMinX` right to clear the ring; the
+    /// printed + / − must follow so they still sit inside their own targets.
+    func testVolumeLabelsStayInsideTheirTargets() {
+        for width in stride(from: 300, through: 380, by: 1) {
+            let layout = FaceplateLayout(widgetSize: CGSize(width: CGFloat(width), height: 354), family: .systemLarge)
+            for (name, label, frame) in [
+                ("+", layout.volumeUpLabelCenter, layout.volumeUpFrame),
+                ("−", layout.volumeDownLabelCenter, layout.volumeDownFrame),
+            ] {
+                XCTAssertGreaterThanOrEqual(label.x, layout.volumeHitMinX, "large \(width) \(name)")
+                XCTAssertLessThanOrEqual(label.x, layout.plateEdge, "large \(width) \(name)")
+                XCTAssertTrue(frame.contains(label), "large \(width) \(name) at \(label) outside \(frame)")
+            }
+        }
+    }
+
+    /// The clamp must not move the labels on the standard large widget.
+    func testStandardLargeVolumeLabelsKeepTheirPosition() {
+        XCTAssertEqual(large.volumeLabelX, large.plateEdge - 7)
+        XCTAssertEqual(medium.volumeLabelX, medium.plateEdge - 7)
+    }
+
     /// In medium the faceplate's bottom edge is the widget's, so the wheel and
     /// its down target stay above the rounded bottom-right corner.
     func testMediumThumbwheelClearsTheWidgetCorner() {
