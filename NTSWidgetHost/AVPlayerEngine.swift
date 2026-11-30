@@ -12,14 +12,20 @@ enum RadioEngineState: Equatable {
 
 protocol RadioPlaybackEngine: AnyObject {
     var onStateChange: ((RadioEngineState) -> Void)? { get set }
+    var routingPlayer: AVPlayer? { get }
     func load(url: URL) throws
     func play() throws
     func pause()
     func setVolume(_ volume: Float)
 }
 
+extension RadioPlaybackEngine {
+    var routingPlayer: AVPlayer? { nil }
+}
+
 final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
     var onStateChange: ((RadioEngineState) -> Void)?
+    var routingPlayer: AVPlayer? { player }
 
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "AVPlayerEngine")
     private let player: AVPlayer
@@ -39,6 +45,7 @@ final class AVPlayerEngine: NSObject, RadioPlaybackEngine {
         self.player = player
         super.init()
         player.automaticallyWaitsToMinimizeStalling = true
+        player.allowsExternalPlayback = true
         attachPlayerObservers()
     }
 

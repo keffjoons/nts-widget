@@ -1,12 +1,12 @@
 # NTS Widget Project Handoff (for LLM continuation)
-Updated: 2026-11-29 (Atonemo hardware redesign)
+Updated: 2026-11-30 (Atonemo hardware redesign, per-app AirPlay, live rollover refresh)
 Repo root: see the working checkout; see CLAUDE.md for build/verify commands
 
 ## 1) Project objective
 Build a native macOS widget for live NTS radio with:
-- Two widget families: `systemMedium`, `systemLarge` (Atonemo x NTS hardware faceplate, 2026-11-29; see `docs/atonemo-redesign-2026-11-29/TRACKER.md`)
+- Two widget families: `systemMedium`, `systemLarge` (Atonemo x NTS hardware faceplate, full-width clean shell edges; see `docs/atonemo-redesign-2026-11-29/TRACKER.md`)
 - Stations: `NTS 1`, `NTS 2` and the 16 NTS mixtapes on the dial ring
-- Controls: channel buttons, mixtape glyphs, play/pause on the dial cap, volume thumbwheel
+- Controls: channel buttons, mixtape glyphs, play/pause on the dial cap, per-app AirPlay output picker
 - No search, no menu bar app surface
 
 ## 2) Current state summary
@@ -31,7 +31,7 @@ Build a native macOS widget for live NTS radio with:
 
 ### 3.2 Core shared contract (Shared/)
 - `Station`: station enum + stream URL mapping.
-- `SharedPlayerState`: shared state model (`currentStation`, `isPlaying`, `statusText`, `lastError`, `updatedAt`, `dialedMixtape`, `volume`). Decoding is hand-written so files missing `dialedMixtape` (→ `.poolside`) or `volume` (→ 0.8, clamped 0...1) still load.
+- `SharedPlayerState`: shared state model (`currentStation`, `isPlaying`, `statusText`, `lastError`, `updatedAt`, `dialedMixtape`, `volume`). Decoding is hand-written so files missing `dialedMixtape` (defaults to `.poolside`) or `volume` (defaults to `1.0`, clamped 0...1) still load.
 - `Station.atonemoDialOrder`: clockwise ring order of the 16 mixtapes on the faceplate, matched by glyph to the NTS artwork. Display only; `Station.mixtapes` keeps API order for `steppedMixtape`.
 - `PlaybackControlling`: protocol for playback actions.
 - `SharedPlayerStateFileStore`: file-backed persistence in the extension container.
@@ -56,7 +56,7 @@ Build a native macOS widget for live NTS radio with:
 - Timeline provider reads shared state only so the placed widget reflects playback.
 - Provider must stay side-effect-free: no network calls, no state writes, no audio work.
 - Visual state adapter (`TunerSnapshot`) maps shared state to the readout states `STANDBY` (idle), `CONNECTING`, `PLAYING` / `LIVE`, `PAUSED`, and `NO SIGNAL` (unavailable or error).
-- All faceplate geometry comes from `FaceplateLayout`; `FaceplateLayoutTests` keeps the volume thumbwheel targets clear of the 16 mixtape glyph targets.
+- All faceplate geometry comes from `FaceplateLayout`; `FaceplateLayoutTests` keeps the 16 mixtape glyph targets pairwise disjoint and keeps the bottom-right AirPlay button inside `dialFrame` and clear of all mixtape targets.
 - Widget config includes:
 - `.containerBackgroundRemovable(false)`
 - `.contentMarginsDisabled()`
@@ -77,11 +77,10 @@ Build a native macOS widget for live NTS radio with:
 4. Host-owned playback pauses or resumes based on current state.
 5. Shared state is persisted and widget timelines are reloaded.
 
-### 4.3 Volume (thumbwheel / readout keys)
-1. Widget `Link` opens `ntsradio://volume?delta=up` or `delta=down`.
-2. `WidgetActionURLHandler` executes `RadioPlayerService.adjustVolume(delta: ±0.1)`.
-3. The service clamps to 0...1, rounds to hundredths, calls `engine.setVolume`, and persists via `apply` (volume is part of `isEquivalent`, so a volume step is never deduped; a step at a limit is).
-4. On launch the persisted volume is applied to the engine; `AVPlayerEngine` re-applies it on every item swap.
+### 4.3 Per-app AirPlay and host volume
+1. Widget `Link` opens `ntsradio://airplay`.
+2. `WidgetActionURLHandler` invokes `AirPlayRoutePickerPresenter.present(for:)` bound to `RadioPlayerService.routingPlayer`, presenting a floating `AVRoutePickerView` popover anchored near the cursor.
+3. `ntsradio://volume?delta=up` or `delta=down` remains supported by `WidgetActionURLHandler` and `RadioPlayerService.adjustVolume(delta: ±0.1)`. On launch, the host sets engine volume to `1.0` so macOS and AirPlay own output loudness.
 
 ### 4.4 Host app bootstrap path
 - In host app init:
@@ -180,9 +179,7 @@ log stream --level debug --predicate 'process == "NTSWidgetExtension" OR process
 Use `log stream` while reproducing, not `log show` (see section 8).
 
 ## 10) Testing status
-- 67 automated unit tests in `NTSWidgetHostTests` (station mapping and dial order, `WidgetAction` URLs and
-  the URL handler, intents, `RadioPlayerService` transitions and volume, shared-state file store, HTML entity
-  decoding, `TunerSnapshot`, and `FaceplateLayout` hit-target geometry). They run from the CLI and pass with
+- 87 automated unit tests in `NTSWidgetHostTests` (station mapping and dial order, `WidgetAction` URLs including AirPlay and volume, `WidgetActionURLHandler`, intents, `RadioPlayerService` transitions, live rollover refresh, and volume, shared-state file store, HTML entity decoding, `TunerSnapshot`, and `FaceplateLayout` hit-target geometry). They run from the CLI and pass with
   0 failures:
 
   ```bash

@@ -99,7 +99,7 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(state.currentStation, .nts2)
         XCTAssertEqual(state.statusText, "Paused")
         XCTAssertEqual(state.nts1NowTitle, "Show One")
-        XCTAssertEqual(state.volume, 0.8, accuracy: 0.0001)
+        XCTAssertEqual(state.volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
         XCTAssertEqual(state.dialedMixtape, .poolside)
     }
 
@@ -129,8 +129,8 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(SharedPlayerState.clampedVolume(0.42), 0.42, accuracy: 0.0001)
         XCTAssertEqual(SharedPlayerState.clampedVolume(-0.1), 0.0)
         XCTAssertEqual(SharedPlayerState.clampedVolume(1.7), 1.0)
-        XCTAssertEqual(SharedPlayerState.clampedVolume(.nan), 0.8, accuracy: 0.0001)
-        XCTAssertEqual(SharedPlayerState.idle().volume, 0.8, accuracy: 0.0001)
+        XCTAssertEqual(SharedPlayerState.clampedVolume(.nan), SharedPlayerState.defaultVolume, accuracy: 0.0001)
+        XCTAssertEqual(SharedPlayerState.idle().volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
     }
 
     private func writeJSON(_ json: String) throws {

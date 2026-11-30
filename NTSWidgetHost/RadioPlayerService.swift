@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import os
 #if canImport(WidgetKit)
@@ -9,6 +10,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     static let shared = RadioPlayerService()
 
     @Published private(set) var state: SharedPlayerState
+
+    var routingPlayer: AVPlayer? { engine.routingPlayer }
 
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "RadioPlayerService")
     private let engine: RadioPlaybackEngine
@@ -57,7 +60,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             stateStore: stateStore,
             engine: engine
         )
-        engine.setVolume(Float(SharedPlayerState.clampedVolume(state.volume)))
+        engine.setVolume(1.0)
 
         self.engine.onStateChange = { [weak self] engineState in
             guard let self else {

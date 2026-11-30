@@ -28,12 +28,13 @@ installed widget can show.
 ## Widget add
 
 1. Add the `NTS Radio` widget to the desktop in medium and in large.
-2. Confirm the faceplate renders (not a blank black rectangle): channel stack
-   with the crimson `1` and bone `2` buttons on the left, the dial unit with the
-   16-glyph mixtape ring, the brushed centre cap, and the volume thumbwheel
-   poking out of the right edge.
+2. Confirm the faceplate renders (not a blank black rectangle): full-width
+   anodized shell with clean rounded outer bevel, channel stack with the
+   crimson `1` and bone `2` buttons on the left, the dial unit with the
+   16-glyph mixtape ring, the brushed centre cap, and the AirPlay icon in the
+   bottom-right corner.
 3. In large, confirm the readout deck below the faceplate: station, state,
-   volume bar with `−` / `+` and a percentage, and the NTS 1 / NTS 2 show rows.
+   and the NTS 1 / NTS 2 show rows inside the rounded recessed tray.
 
 ## Faceplate controls
 
@@ -44,15 +45,12 @@ Run each in both medium and large.
 3. Tap each of the 16 mixtape glyphs: that mixtape plays, the pointer moves to
    it, the glyph is bright with a glow, and the mixtape LED lights. Pause and
    confirm the glow and LED go off while the pointer stays.
-4. Tap the 4 To The Floor glyph (3 o'clock) on its right edge: it must play
-   the mixtape, never change volume.
-5. Tap the upper half of the thumbwheel / `+`: volume rises one step. Lower
-   half / `−`: falls one step. Audio level follows; in large the volume bar and
-   percentage update. Holding at 0% or 100% stays put.
-6. In medium, tap the lowest part of the `−` target near the bottom-right
-   corner: it registers.
-7. In large, the readout deck `−` / `+` keys and NTS 1 / NTS 2 rows behave like
-   the faceplate controls.
+4. Tap the bottom-right AirPlay icon: macOS presents the per-app AirPlay route
+   picker popover near the pointer. Choosing an AirPlay output routes only NTS
+   Radio audio without switching system-wide macOS output. Dismissing closes the
+   transient picker panel cleanly.
+5. In large, the readout deck NTS 1 / NTS 2 rows behave like the faceplate
+   channel buttons.
 
 ## Playback flow
 

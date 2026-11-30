@@ -22,7 +22,7 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     /// Host player volume, 0...1. Owned by the host; the widget only displays it.
     var volume: Double = SharedPlayerState.defaultVolume
 
-    static let defaultVolume = 0.8
+    static let defaultVolume = 1.0
 
     /// Clamps to 0...1 and snaps to hundredths, falling back to the default for
     /// non-finite input. Snapping keeps every stored volume on the detent grid, so

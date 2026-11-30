@@ -7,11 +7,13 @@ import AppKit
 // The widget drawn as the Atonemo x NTS radio player faceplate
 // (docs/reference/atonemo-nts-radio-player.png): two stacked channel modules
 // with concave buttons on the left, the 16-mixtape knurled jog-wheel on the
-// right, and a side thumbwheel for volume. Every control is a `Link` to an
-// ntsradio:// URL handled by the host app — see Shared/WidgetAction.swift.
-// Everything here is static drawing, because render paths that do work have
-// previously frozen the widget host. Render-path I/O (see `TunerArtwork`) is
-// local bundled artwork only (bundled PNG glyphs and named-image fallbacks; zero network I/O, timers, animations, or host IPC).
+// right, and an AirPlay output picker trigger in the bottom-right corner.
+// Every control is a `Link` to an ntsradio:// URL handled by the host app —
+// see Shared/WidgetAction.swift. Everything here is static drawing, because
+// render paths that do work have previously frozen the widget host.
+// Render-path I/O (see `TunerArtwork`) is local bundled artwork only (bundled
+// PNG glyphs and named-image fallbacks; zero network I/O, timers, animations,
+// or host IPC).
 
 // MARK: - Snapshot
 
@@ -127,23 +129,20 @@ struct TunerActions {
     var enabled: Bool
     var play: (Station) -> URL
     var toggle: URL
-    var volumeUp: URL
-    var volumeDown: URL
+    var airplay: URL
 
     static let none = TunerActions(
         enabled: false,
         play: { WidgetAction.play($0).url },
         toggle: WidgetAction.toggle.url,
-        volumeUp: WidgetAction.adjustVolume(.up).url,
-        volumeDown: WidgetAction.adjustVolume(.down).url
+        airplay: WidgetAction.airplay.url
     )
 
     static let widget = TunerActions(
         enabled: true,
         play: { WidgetAction.play($0).url },
         toggle: WidgetAction.toggle.url,
-        volumeUp: WidgetAction.adjustVolume(.up).url,
-        volumeDown: WidgetAction.adjustVolume(.down).url
+        airplay: WidgetAction.airplay.url
     )
 }
 
@@ -169,6 +168,10 @@ struct TunerWidgetView: View {
     let snapshot: TunerSnapshot
     let family: WidgetFamily
     var actions: TunerActions = .widget
+    /// True inside WidgetKit so the outer metallic rim follows the system's
+    /// `ContainerRelativeShape`. False in offscreen previews, which use the
+    /// matching continuous `widgetCornerRadius`.
+    var usesContainerShape: Bool = true
 
     var body: some View {
         GeometryReader { geo in
@@ -186,7 +189,27 @@ struct TunerWidgetView: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .background(Theme.Hardware.gutter)
+        .background(Theme.ground)
+        .overlay {
+            outerBevel
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private var outerBevel: some View {
+        let rim = LinearGradient(
+            colors: [Color.white.opacity(0.11), Color.white.opacity(0.02), Color.black.opacity(0.35)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        if usesContainerShape {
+            ContainerRelativeShape()
+                .strokeBorder(rim, lineWidth: 0.75)
+        } else {
+            RoundedRectangle(cornerRadius: FaceplateLayout.widgetCornerRadius, style: .continuous)
+                .strokeBorder(rim, lineWidth: 0.75)
+        }
     }
 }
 
@@ -201,29 +224,18 @@ struct FaceplateLayout {
     /// A vertical `Seam`: 1 pt groove + 0.5 pt lip.
     static let seamWidth: CGFloat = 1.5
     static let mixtapeStep = 360.0 / 16
-    /// How far the volume hit targets reach left over the dial plate, enough
-    /// to cover the silkscreened + / −. Clamped by `volumeHitMinX` so it never
-    /// reaches into the mixtape ring.
-    static let volumeHitOverlap: CGFloat = 10
-    /// Minimum horizontal gap between the volume targets and any mixtape key.
-    static let volumeKeyClearance: CGFloat = 2
     /// Minimum gap between neighbouring mixtape tap targets.
     static let mixtapeKeyGap: CGFloat = 0.5
-    /// Preferred inset of the silkscreened + / − from the plate edge.
-    static let volumeLabelInset: CGFloat = 7
-    /// Roughly half an 8 pt + / − glyph, so the whole glyph (not just its
-    /// centre) stays inside the volume targets.
-    static let volumeLabelHalfWidth: CGFloat = 3
+    /// Inset from an outer rounded corner to keep badges, LEDs, and the AirPlay
+    /// control optically centered inside the 22 pt continuous corner radius.
+    static let cornerInset: CGFloat = 18
+    /// Square tap target for the AirPlay route picker button.
+    static let airplayButtonSide: CGFloat = 24
 
     let size: CGSize
-    /// Distance from the faceplate's bottom edge that the thumbwheel must stay
-    /// above: the widget corner in medium, nothing in large (the readout deck
-    /// continues below the faceplate).
-    let bottomClearance: CGFloat
 
-    init(size: CGSize, bottomClearance: CGFloat = 0) {
+    init(size: CGSize) {
         self.size = size
-        self.bottomClearance = bottomClearance
     }
 
     /// Large: the top ~62% is the hardware unit, the rest the readout deck.
@@ -231,16 +243,14 @@ struct FaceplateLayout {
         if family == .systemLarge {
             self.init(size: CGSize(width: widgetSize.width, height: (widgetSize.height * 0.616).rounded()))
         } else {
-            self.init(size: widgetSize, bottomClearance: Self.widgetCornerRadius)
+            self.init(size: widgetSize)
         }
     }
 
     // Plates
 
-    /// How far the volume thumbwheel pokes past the dial plate.
-    var protrusion: CGFloat { size.height > 180 ? 10 : 9 }
     var leftWidth: CGFloat { 100 }
-    var plateWidth: CGFloat { size.width - protrusion }
+    var plateWidth: CGFloat { size.width }
     var moduleHeight: CGFloat { (size.height - Self.seamWidth) / 2 }
     var dialFrame: CGRect {
         CGRect(x: leftWidth + Self.seamWidth, y: 0, width: plateWidth - leftWidth - Self.seamWidth, height: size.height)
@@ -280,59 +290,32 @@ struct FaceplateLayout {
         }
     }
 
-    // Volume thumbwheel: mounted behind the dial plate with only its right
-    // edge poking out, low on the right side as on the hardware.
-
-    var plateEdge: CGFloat { plateWidth }
-    var wheelRadius: CGFloat { (size.height * 0.19).rounded() }
-    var volumeHitHeight: CGFloat { wheelRadius * 1.1 }
-    /// Low on the side, but raised if needed so the down target (which
-    /// reaches further than the wheel itself) clears `bottomClearance`.
-    var wheelCenter: CGPoint {
-        let preferred = (size.height * 0.71).rounded()
-        let lowest = (size.height - bottomClearance - volumeHitHeight).rounded(.down)
-        return CGPoint(x: size.width - wheelRadius, y: min(preferred, lowest))
+    /// Dial-local center of the top-right mixtape status LED.
+    var mixtapeLEDCenter: CGPoint {
+        CGPoint(x: dialFrame.width - Self.cornerInset, y: Self.cornerInset)
     }
 
-    /// Left edge of the volume targets: `volumeHitOverlap` over the plate, but
-    /// never closer than `volumeKeyClearance` to the ring's rightmost key, so
-    /// narrower widgets (where the ring sits nearer the plate edge) stay clear.
-    var volumeHitMinX: CGFloat {
-        let ringMaxX = mixtapeKeyFrames.map(\.maxX).max() ?? 0
-        return max(plateEdge - Self.volumeHitOverlap, ringMaxX + Self.volumeKeyClearance)
+    /// Dial-local center of the bottom-right AirPlay output picker button.
+    var airplayButtonCenter: CGPoint {
+        CGPoint(x: dialFrame.width - Self.cornerInset, y: dialFrame.height - Self.cornerInset)
     }
 
-    /// Upper half of the wheel turns it up, lower half down.
-    var volumeUpFrame: CGRect {
-        let x = volumeHitMinX
-        return CGRect(x: x, y: wheelCenter.y - volumeHitHeight, width: size.width - x, height: volumeHitHeight)
-    }
-
-    var volumeDownFrame: CGRect {
-        volumeUpFrame.offsetBy(dx: 0, dy: volumeHitHeight)
-    }
-
-    /// Centres of the silkscreened + / −. Normally `volumeLabelInset` in from
-    /// the plate edge, but pushed right on narrow widgets (where
-    /// `volumeHitMinX` moves right to clear the ring) so each label stays
-    /// inside its own tap target, never past `plateEdge`.
-    var volumeLabelX: CGFloat {
-        min(plateEdge, max(plateEdge - Self.volumeLabelInset, volumeHitMinX + Self.volumeLabelHalfWidth))
-    }
-
-    var volumeUpLabelCenter: CGPoint {
-        CGPoint(x: volumeLabelX, y: wheelCenter.y - wheelRadius * 0.55)
-    }
-
-    var volumeDownLabelCenter: CGPoint {
-        CGPoint(x: volumeLabelX, y: wheelCenter.y + wheelRadius * 0.55)
+    /// Faceplate-space tap target of the AirPlay output picker button.
+    var airplayButtonFrame: CGRect {
+        let side = Self.airplayButtonSide
+        return CGRect(
+            x: dialFrame.minX + airplayButtonCenter.x - side / 2,
+            y: dialFrame.minY + airplayButtonCenter.y - side / 2,
+            width: side,
+            height: side
+        )
     }
 }
 
 // MARK: - Chassis materials
 
-/// One anodised plate: micro-matte obsidian lit from the top-left, with a
-/// crisp bevel highlight on its lit edges and a shade on the far ones.
+/// One anodised plate: micro-matte obsidian lit from the top-left. Outer bevel
+/// framing lives on the full widget shell so it follows the rounded corners.
 private struct Plate: View {
     var body: some View {
         Rectangle()
@@ -341,16 +324,6 @@ private struct Plate: View {
                     colors: [Theme.Hardware.obsidianLit, Theme.Hardware.obsidianLift, Theme.Hardware.obsidian],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
-                )
-            )
-            .overlay(
-                Rectangle().strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.10), Color.white.opacity(0.02), Color.black.opacity(0.35)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
                 )
             )
     }
@@ -386,27 +359,18 @@ private struct HardwareFaceplate: View {
 
     var body: some View {
         let size = layout.size
-        ZStack(alignment: .topLeading) {
-            VolumeThumbwheel(layout: layout)
-
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ChannelModule(station: .nts1, snapshot: snapshot, actions: actions)
-                        .frame(height: layout.moduleHeight)
-                    Seam(axis: .horizontal)
-                    ChannelModule(station: .nts2, snapshot: snapshot, actions: actions)
-                        .frame(height: layout.moduleHeight)
-                }
-                .frame(width: layout.leftWidth)
-                Seam(axis: .vertical)
-                DialUnit(snapshot: snapshot, actions: actions, layout: layout)
-                    .frame(width: layout.dialFrame.width, height: layout.dialFrame.height)
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ChannelModule(station: .nts1, snapshot: snapshot, actions: actions)
+                    .frame(height: layout.moduleHeight)
+                Seam(axis: .horizontal)
+                ChannelModule(station: .nts2, snapshot: snapshot, actions: actions)
+                    .frame(height: layout.moduleHeight)
             }
-            .frame(width: layout.plateWidth, height: size.height)
-            // The plate's edge casts onto the thumbwheel behind it.
-            .shadow(color: .black.opacity(0.6), radius: 1.5, x: 1, y: 0)
-
-            VolumeThumbwheelControls(layout: layout, snapshot: snapshot, actions: actions)
+            .frame(width: layout.leftWidth)
+            Seam(axis: .vertical)
+            DialUnit(snapshot: snapshot, actions: actions, layout: layout)
+                .frame(width: layout.dialFrame.width, height: layout.dialFrame.height)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
@@ -424,19 +388,23 @@ private struct ChannelModule: View {
 
     var body: some View {
         GeometryReader { geo in
-            let inset: CGFloat = 8
+            let leftInset: CGFloat = 13
+            let rightInset: CGFloat = 10
+            let topInset: CGFloat = isRed ? 12 : 9
+            let bottomInset: CGFloat = isRed ? 7 : 10
             let badge: CGFloat = geo.size.height > 90 ? 15 : 12
-            let diameter = min(geo.size.width * 0.62, geo.size.height - badge - inset * 2 - 2)
+            let availableHeight = geo.size.height - topInset - badge - bottomInset
+            let diameter = min(geo.size.width * 0.60, availableHeight - 2)
             ZStack(alignment: .topLeading) {
                 Plate()
 
                 StationIcon(station: station)
                     .foregroundStyle(Theme.Hardware.badge)
                     .frame(width: badge, height: badge)
-                    .offset(x: inset, y: inset)
+                    .offset(x: leftInset, y: topInset)
 
                 StatusLED(isOn: snapshot.isActive(station), fault: snapshot.failed && snapshot.current == station, size: badge * 0.38)
-                    .position(x: geo.size.width - inset - badge * 0.3, y: inset + badge / 2)
+                    .position(x: geo.size.width - rightInset - badge * 0.25, y: topInset + badge / 2)
 
                 ActionLink(actions: actions, destination: actions.play(station)) {
                     ConcaveButton(
@@ -448,7 +416,7 @@ private struct ChannelModule: View {
                     .contentShape(Circle())
                 }
                 .accessibilityLabel("Play \(station.displayName)")
-                .position(x: geo.size.width / 2, y: inset + badge + (geo.size.height - inset - badge) / 2)
+                .position(x: geo.size.width / 2, y: topInset + badge + availableHeight / 2)
             }
         }
     }
@@ -543,16 +511,18 @@ private struct DialUnit: View {
 
     var body: some View {
         let scale = layout.dialScale
-        let inset: CGFloat = 8
 
         ZStack(alignment: .topLeading) {
             Plate()
 
             AtonemoBadge(height: min(13, 10.5 * scale))
-                .offset(x: inset, y: inset)
+                .offset(x: 10, y: 12)
 
             StatusLED(isOn: snapshot.mixtapeIsOn, fault: snapshot.failed && snapshot.current?.isLive == false, size: min(6, 4.6 * scale))
-                .position(x: layout.dialFrame.width - inset - 2, y: inset + 4)
+                .position(layout.mixtapeLEDCenter)
+
+            AirPlayKey(actions: actions, side: FaceplateLayout.airplayButtonSide)
+                .position(layout.airplayButtonCenter)
 
             JogWheel(snapshot: snapshot, actions: actions, radius: layout.jogRadius)
                 .position(layout.dialCenter)
@@ -562,6 +532,24 @@ private struct DialUnit: View {
                     .position(layout.mixtapeKeyCenter(at: position))
             }
         }
+    }
+}
+
+/// Silkscreened AirPlay icon in the bottom-right corner of the dial plate;
+/// tapping opens the host app's per-player AirPlay output picker.
+private struct AirPlayKey: View {
+    let actions: TunerActions
+    let side: CGFloat
+
+    var body: some View {
+        ActionLink(actions: actions, destination: actions.airplay) {
+            Image(systemName: "airplayaudio")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Choose AirPlay output")
     }
 }
 
@@ -775,77 +763,6 @@ private struct SilverCap: View {
     }
 }
 
-// MARK: - Volume thumbwheel
-
-/// Notched dark-metal wheel; drawn beneath the plates.
-private struct VolumeThumbwheel: View {
-    let layout: FaceplateLayout
-
-    var body: some View {
-        let radius = layout.wheelRadius
-        ZStack {
-            Circle().fill(Color(hex: 0x3A3B3F))
-            KnurlTeeth(teeth: Int(radius * 1.6), depth: 2.2)
-                .fill(Color.black.opacity(0.65))
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.16), Color.clear, Color.black.opacity(0.4)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-        }
-        .frame(width: radius * 2, height: radius * 2)
-        .position(layout.wheelCenter)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Silkscreened + / − beside the wheel and the two tap targets: the upper
-/// half of the wheel turns it up, the lower half down, one ±10% detent a tap.
-/// Drawn above the plates so the targets aren't covered; their frames come
-/// from `FaceplateLayout`, which keeps them clear of the mixtape ring.
-private struct VolumeThumbwheelControls: View {
-    let layout: FaceplateLayout
-    let snapshot: TunerSnapshot
-    let actions: TunerActions
-
-    var body: some View {
-        let up = layout.volumeUpFrame
-        let down = layout.volumeDownFrame
-
-        ZStack(alignment: .topLeading) {
-            Group {
-                Text("+").position(layout.volumeUpLabelCenter)
-                Text("−").position(layout.volumeDownLabelCenter)
-            }
-            .font(.system(size: 8, weight: .semibold))
-            .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
-            .accessibilityHidden(true)
-
-            if actions.enabled {
-                Link(destination: actions.volumeUp) {
-                    Color.clear.contentShape(Rectangle())
-                }
-                .frame(width: up.width, height: up.height)
-                .position(x: up.midX, y: up.midY)
-                .accessibilityLabel("Volume up")
-                .accessibilityValue("\(Int((snapshot.volume * 100).rounded())) percent")
-
-                Link(destination: actions.volumeDown) {
-                    Color.clear.contentShape(Rectangle())
-                }
-                .frame(width: down.width, height: down.height)
-                .position(x: down.midX, y: down.midY)
-                .accessibilityLabel("Volume down")
-                .accessibilityValue("\(Int((snapshot.volume * 100).rounded())) percent")
-            }
-        }
-        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-    }
-}
-
 // MARK: - Readout deck (systemLarge)
 
 private struct ReadoutDeck: View {
@@ -855,19 +772,19 @@ private struct ReadoutDeck: View {
     private var station: Station? { snapshot.current }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             nowPlaying
-            VolumeStepper(volume: snapshot.volume, actions: actions)
+            Spacer(minLength: 0)
             VStack(spacing: 0) {
                 ShowRow(station: .nts1, snapshot: snapshot, actions: actions)
-                Seam(axis: .horizontal).padding(.horizontal, 6)
+                Seam(axis: .horizontal).padding(.horizontal, 8)
                 ShowRow(station: .nts2, snapshot: snapshot, actions: actions)
             }
             .background(
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.black.opacity(0.22))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5).strokeBorder(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(
                             LinearGradient(
                                 colors: [Color.black.opacity(0.6), Color.white.opacity(0.06)],
                                 startPoint: .top,
@@ -879,7 +796,7 @@ private struct ReadoutDeck: View {
             )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -931,73 +848,6 @@ private struct ReadoutDeck: View {
             parts.append("until \(end.formatted(date: .omitted, time: .shortened))")
         }
         return parts.joined(separator: " · ")
-    }
-}
-
-/// Stepped volume bar, one segment per thumbwheel detent, with − / + keys.
-private struct VolumeStepper: View {
-    let volume: Double
-    let actions: TunerActions
-
-    private static let segments = Int((1 / VolumeDirection.step).rounded())
-
-    var body: some View {
-        let lit = Int((volume * Double(Self.segments)).rounded())
-        HStack(spacing: 7) {
-            Text("VOL")
-                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                .tracking(0.8)
-                .foregroundStyle(Theme.muted)
-            ActionLink(actions: actions, destination: actions.volumeDown) { key("−") }
-                .accessibilityLabel("Volume down")
-            HStack(spacing: 2) {
-                ForEach(0..<Self.segments, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(index < lit ? Theme.Hardware.led : Theme.Hardware.socket)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 1.5).strokeBorder(
-                                index < lit ? Color.clear : Color.white.opacity(0.07),
-                                lineWidth: 0.5
-                            )
-                        )
-                        .shadow(color: Theme.Hardware.led.opacity(index < lit ? 0.35 : 0), radius: 1.5)
-                        .frame(height: 7)
-                }
-            }
-            ActionLink(actions: actions, destination: actions.volumeUp) { key("+") }
-                .accessibilityLabel("Volume up")
-            Text("\(Int((volume * 100).rounded()))%")
-                .font(.system(size: 10, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(Theme.ink)
-                .frame(width: 30, alignment: .trailing)
-        }
-        .frame(height: 18)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Volume")
-        .accessibilityValue("\(Int((volume * 100).rounded())) percent")
-    }
-
-    private func key(_ symbol: String) -> some View {
-        Text(symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Theme.ink)
-            .frame(width: 20, height: 16)
-            .background(
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Theme.Hardware.obsidianLit)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 3).strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.14), Color.black.opacity(0.5)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    )
-            )
-            .contentShape(Rectangle())
     }
 }
 

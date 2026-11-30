@@ -126,15 +126,34 @@ final class WidgetActionTests: XCTestCase {
         XCTAssertEqual(VolumeDirection.down.delta, -0.1, accuracy: 0.0001)
     }
 
-    /// The widget's thumbwheel and readout keys must open the volume URLs.
-    func testWidgetActionsWireVolumeLinks() {
-        XCTAssertEqual(TunerActions.widget.volumeUp, WidgetAction.adjustVolume(.up).url)
-        XCTAssertEqual(TunerActions.widget.volumeDown, WidgetAction.adjustVolume(.down).url)
+    func testAirPlayActionRoundTrips() {
+        XCTAssertEqual(WidgetAction.airplay.url.absoluteString, "ntsradio://airplay")
+        XCTAssertEqual(WidgetAction(url: WidgetAction.airplay.url), .airplay)
+    }
+
+    /// The widget's AirPlay icon must open the AirPlay URL.
+    func testWidgetActionsWireAirPlayLink() {
+        XCTAssertEqual(TunerActions.widget.airplay, WidgetAction.airplay.url)
     }
 }
 
 @MainActor
 final class WidgetActionURLHandlerTests: XCTestCase {
+    func testAirPlayLinkInvokesPresenter() async {
+        let controller = MockPlaybackController()
+        var airplayCalls = 0
+        let handler = WidgetActionURLHandler(
+            controller: { controller },
+            presentAirPlay: { airplayCalls += 1 }
+        )
+
+        await handler.perform(.airplay).value
+
+        XCTAssertEqual(airplayCalls, 1)
+        XCTAssertTrue(controller.playedStations.isEmpty)
+        XCTAssertEqual(controller.toggleCallCount, 0)
+    }
+
     func testVolumeLinksStepTheHostController() async {
         var initial = SharedPlayerState.idle()
         initial.volume = 0.5

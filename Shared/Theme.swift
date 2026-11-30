@@ -18,8 +18,6 @@ enum Theme {
         static let obsidian = Color(hex: 0x1B1C1E)
         static let obsidianLift = Color(hex: 0x1E1F22)
         static let obsidianLit = Color(hex: 0x252629)
-        /// The recess behind the chassis edge the volume thumbwheel pokes out of.
-        static let gutter = Color(hex: 0x0D0E0F)
         /// Unlit LED socket.
         static let socket = Color(hex: 0x101113)
         /// Lit LED — warm white.

@@ -72,7 +72,7 @@ struct PreviewRenderer {
         let large = CGSize(width: 338, height: 354)
 
         func card(_ family: WidgetFamily, _ snap: TunerSnapshot, size: CGSize) -> some View {
-            TunerWidgetView(snapshot: snap, family: family, actions: .none)
+            TunerWidgetView(snapshot: snap, family: family, actions: .none, usesContainerShape: false)
                 .frame(width: size.width, height: size.height)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }

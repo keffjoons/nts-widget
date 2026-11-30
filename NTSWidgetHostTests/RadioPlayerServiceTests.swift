@@ -157,7 +157,7 @@ final class RadioPlayerServiceTests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchAppliesPersistedVolumeToEngine() {
+    func testLaunchSetsEngineToFullVolume() {
         var persisted = SharedPlayerState.idle()
         persisted.volume = 0.4
         let engine = MockRadioPlaybackEngine()
@@ -168,19 +168,21 @@ final class RadioPlayerServiceTests: XCTestCase {
             widgetReloader: MockWidgetReloader()
         )
 
-        XCTAssertEqual(engine.recordedVolumes, [0.4])
+        XCTAssertEqual(engine.recordedVolumes, [1.0])
     }
 
     @MainActor
     func testAdjustVolumeStepsPersistsAndReloads() async {
+        var initial = SharedPlayerState.idle()
+        initial.volume = 0.8
         let engine = MockRadioPlaybackEngine()
-        let store = InMemorySharedPlayerStateStore(initialState: .idle())
+        let store = InMemorySharedPlayerStateStore(initialState: initial)
         let reloader = MockWidgetReloader()
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
-            initialState: .idle()
+            initialState: initial
         )
 
         let up = await sut.adjustVolume(delta: 0.1)
@@ -278,13 +280,15 @@ final class RadioPlayerServiceTests: XCTestCase {
 
     @MainActor
     func testVolumeSurvivesPlaybackTransitions() async throws {
+        var initial = SharedPlayerState.idle()
+        initial.volume = 0.8
         let engine = MockRadioPlaybackEngine()
-        let store = InMemorySharedPlayerStateStore(initialState: .idle())
+        let store = InMemorySharedPlayerStateStore(initialState: initial)
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: MockWidgetReloader(),
-            initialState: .idle()
+            initialState: initial
         )
 
         _ = await sut.adjustVolume(delta: -0.1)
