@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+DEFAULT_REPO="$(cd "$SCRIPT_DIR/../../../.." && pwd -P)"
+DEV_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+XB="$DEV_DIR/usr/bin/xcodebuild"
+
+SHARED_PREVIEW_SOURCES=(
+  "Shared/AppConstants.swift"
+  "Shared/NTSLiveMetadataService.swift"
+  "Shared/SharedPlayerState.swift"
+  "Shared/Station.swift"
+  "Shared/Theme.swift"
+  "Shared/TunerChrome.swift"
+  "Shared/WidgetAction.swift"
+)
+
+EXPECTED_PREVIEWS=(
+  "nts-widget-medium.png:676:296"
+  "nts-widget-large.png:676:708"
+  "nts-widget-medium-mixtape.png:676:296"
+  "nts-widget-large-mixtape.png:676:708"
+  "nts-widget-medium-paused.png:676:296"
+  "nts-widget-medium-unavailable.png:676:296"
+  "nts-widget-large-dots.png:676:708"
+)
+
+usage() {
+  cat <<'EOF'
+Usage: verify-nts-widget.sh <command> [options]
+
+Commands:
+  doctor         Read-only environment, repo, entitlement, and runtime check.
+  build-preview  Compile scripts/render-preview.swift with Shared/ sources into scratch dir.
+  test           Run xcodebuild unit tests with isolated DerivedData and persistent logs/xcresult.
+  render         Build and run scripts/render-preview.swift, validate PNGs, write manifest.
+  run            Execute doctor, test, render, and scratch cleanup end to end.
+  cleanup        Delete only the disposable scratch directory. Never deletes evidence.
+
+Options:
+  --repo <dir>         Repo checkout path (default: repo containing this script)
+  --out-dir <dir>      Persistent evidence directory outside the repo
+  --scratch-dir <dir>  Disposable build/scratch directory outside the repo
+  --only <spec>        Pass -only-testing:<spec> to xcodebuild test (repeatable)
+  -h, --help           Show this help text
+EOF
+}
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+is_inside_dir() {
+  local base="$1"
+  local target="$2"
+  python3 - "$base" "$target" <<'PY'
+import os, sys
+base = os.path.realpath(sys.argv[1])
+target = os.path.realpath(sys.argv[2])
+sys.exit(0 if target == base or target.startswith(base + os.sep) else 1)
+PY
+}
+
+assert_outside_repo() {
+  local label="$1"
+  local repo="$2"
+  local target="$3"
+  [[ -n "$target" ]] || die "$label path must not be empty"
+  if is_inside_dir "$repo" "$target"; then
+    die "$label must be outside the repository checkout: $target"
+  fi
+}
+
+make_run_id() {
+  local repo="$1"
+  local sha
+  sha="$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo "nogit")"
+  printf '%s-%s-%s' "$(date -u +%Y%m%dT%H%M%SZ)" "$sha" "$$"
+}
+
+default_out_dir() {
+  local run_id="$1"
+  if [[ -n "${VERIFY_NTS_WIDGET_OUT_DIR:-}" ]]; then
+    printf '%s' "$VERIFY_NTS_WIDGET_OUT_DIR"
+  else
+    printf '%s/Documents/Codex/verify-nts-widget/%s' "$HOME" "$run_id"
+  fi
+}
+
+default_scratch_dir() {
+  local run_id="$1"
+  local tmp_root="${TMPDIR:-/tmp}"
+  tmp_root="${tmp_root%/}"
+  printf '%s/verify-nts-widget-scratch-%s' "$tmp_root" "$run_id"
+}
+
+cleanup_scratch() {
+  local repo="$1"
+  local scratch="$2"
+  local out_dir="${3:-}"
+  [[ -n "$scratch" ]] || die "cleanup requires --scratch-dir"
+  local real_scratch real_home real_out
+  real_scratch="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$scratch")"
+  real_home="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME")"
+  [[ "$real_scratch" != "/" ]] || die "refusing to delete /"
+  [[ "$real_scratch" != "$real_home" ]] || die "refusing to delete HOME"
+  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  if [[ -n "$out_dir" ]]; then
+    real_out="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
+    if [[ "$real_scratch" == "$real_out" ]] || is_inside_dir "$real_scratch" "$real_out"; then
+      die "refusing to delete scratch-dir because it overlaps evidence out-dir: $scratch"
+    fi
+  fi
+  if [[ -d "$scratch" ]]; then
+    rm -rf "$scratch"
+    echo "cleaned scratch: $scratch"
+  else
+    echo "scratch already absent: $scratch"
+  fi
+}
+
+cmd_doctor() {
+  local repo="$1"
+  local failures=0
+
+  echo "=== verify-nts-widget doctor ==="
+  echo "repo: $repo"
+  echo "developer_dir: $DEV_DIR"
+
+  if [[ -x "$XB" ]]; then
+    echo "xcodebuild: $(DEVELOPER_DIR="$DEV_DIR" "$XB" -version | tr '\n' ' ' | sed 's/ $//')"
+  else
+    echo "FAIL: xcodebuild not executable at $XB" >&2
+    failures=$((failures + 1))
+  fi
+
+  if DEVELOPER_DIR="$DEV_DIR" xcrun swiftc --version >/dev/null 2>&1; then
+    echo "swiftc: $(DEVELOPER_DIR="$DEV_DIR" xcrun swiftc --version 2>&1 | head -n 1)"
+  else
+    echo "FAIL: xcrun swiftc unavailable under $DEV_DIR" >&2
+    failures=$((failures + 1))
+  fi
+
+  for rel in "NTSWidgetHost.xcodeproj" "scripts/render-preview.swift" "${SHARED_PREVIEW_SOURCES[@]}"; do
+    if [[ ! -e "$repo/$rel" ]]; then
+      echo "FAIL: missing required path $repo/$rel" >&2
+      failures=$((failures + 1))
+    fi
+  done
+
+  local icon_dir="$repo/NTSWidgetExtension/MixtapeIcons"
+  local icon_count=0
+  if [[ -d "$icon_dir" ]]; then
+    icon_count="$(find "$icon_dir" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')"
+  fi
+  echo "mixtape_icons: $icon_count ($icon_dir)"
+  if [[ "$icon_count" -ne 16 ]]; then
+    echo "FAIL: expected 16 PNG icons in $icon_dir, found $icon_count" >&2
+    failures=$((failures + 1))
+  fi
+
+  local host_ents="$repo/NTSWidgetHost/NTSWidgetHost.entitlements"
+  local ext_ents="$repo/NTSWidgetExtension/NTSWidgetExtension.entitlements"
+  local host_plist="$repo/NTSWidgetHost/Info.plist"
+
+  if grep -qE '<key>(com\.apple\.application-identifier|com\.apple\.developer\.team-identifier|keychain-access-groups|com\.apple\.security\.application-groups)</key>' "$host_ents" "$ext_ents"; then
+    echo "FAIL: profile-dependent entitlement found in entitlements plist" >&2
+    failures=$((failures + 1))
+  else
+    echo "entitlements_profile_check: ok (no profile-dependent keys)"
+  fi
+
+  if grep -q '<key>com.apple.security.app-sandbox</key>' "$ext_ents"; then
+    echo "extension_sandbox: ok"
+  else
+    echo "FAIL: com.apple.security.app-sandbox missing from $ext_ents" >&2
+    failures=$((failures + 1))
+  fi
+
+  if grep -q '<string>ntsradio</string>' "$host_plist"; then
+    echo "url_scheme: ok (ntsradio)"
+  else
+    echo "FAIL: ntsradio URL scheme missing from $host_plist" >&2
+    failures=$((failures + 1))
+  fi
+
+  if git -C "$repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "git_branch: $(git -C "$repo" branch --show-current)"
+    echo "git_head: $(git -C "$repo" rev-parse HEAD)"
+    echo "git_dirty_entries: $(git -C "$repo" status --porcelain | wc -l | tr -d ' ')"
+  fi
+
+  if [[ -d "/Applications/NTS Radio.app" ]]; then
+    echo "installed_app: present (/Applications/NTS Radio.app; untouched by verification)"
+  else
+    echo "installed_app: absent (/Applications/NTS Radio.app)"
+  fi
+
+  local running_pids
+  running_pids="$(pgrep -f "/Applications/NTS Radio.app" 2>/dev/null | tr '\n' ' ' | sed 's/ $//' || true)"
+  if [[ -n "$running_pids" ]]; then
+    echo "installed_app_pids: $running_pids (read-only observation; never stopped)"
+  else
+    echo "installed_app_pids: none"
+  fi
+
+  if [[ "$failures" -gt 0 ]]; then
+    die "doctor found $failures problem(s)"
+  fi
+  echo "doctor: PASS"
+}
+
+cmd_build_preview() {
+  local repo="$1"
+  local scratch="$2"
+  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  mkdir -p "$scratch"
+
+  local bin="$scratch/render-preview"
+  local sources=()
+  for rel in "${SHARED_PREVIEW_SOURCES[@]}"; do
+    sources+=("$repo/$rel")
+  done
+  sources+=("$repo/scripts/render-preview.swift")
+
+  DEVELOPER_DIR="$DEV_DIR" xcrun swiftc -parse-as-library "${sources[@]}" -o "$bin"
+  echo "built_preview_binary: $bin"
+}
+
+cmd_render() {
+  local repo="$1"
+  local out_dir="$2"
+  local scratch="$3"
+  assert_outside_repo "out-dir" "$repo" "$out_dir"
+  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  mkdir -p "$out_dir/previews" "$scratch"
+
+  local bin="$scratch/render-preview"
+  if [[ ! -x "$bin" ]]; then
+    cmd_build_preview "$repo" "$scratch"
+  fi
+
+  local icons_dir="$repo/NTSWidgetExtension/MixtapeIcons"
+  local render_log="$out_dir/render-preview.log"
+  "$bin" "$out_dir/previews" "$icons_dir" | tee "$render_log"
+
+  local manifest="$out_dir/previews/manifest.txt"
+  : > "$manifest"
+  for entry in "${EXPECTED_PREVIEWS[@]}"; do
+    local name exp_w exp_h png_path bytes act_w act_h
+    IFS=':' read -r name exp_w exp_h <<< "$entry"
+    png_path="$out_dir/previews/$name"
+    [[ -s "$png_path" ]] || die "missing or empty preview PNG: $png_path"
+    bytes="$(stat -f %z "$png_path")"
+    act_w="$(sips -g pixelWidth "$png_path" | awk '/pixelWidth:/ { print $2 }')"
+    act_h="$(sips -g pixelHeight "$png_path" | awk '/pixelHeight:/ { print $2 }')"
+    if [[ "$act_w" != "$exp_w" || "$act_h" != "$exp_h" ]]; then
+      die "unexpected dimensions for $png_path: got ${act_w}x${act_h}, expected ${exp_w}x${exp_h}"
+    fi
+    printf '%s %sx%s %s bytes\n' "$png_path" "$act_w" "$act_h" "$bytes" >> "$manifest"
+  done
+
+  echo "preview_manifest: $manifest"
+}
+
+cmd_test() {
+  local repo="$1"
+  local out_dir="$2"
+  local scratch="$3"
+  shift 3
+
+  assert_outside_repo "out-dir" "$repo" "$out_dir"
+  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  mkdir -p "$out_dir" "$scratch"
+
+  local result_bundle="$out_dir/test-results.xcresult"
+  local test_log="$out_dir/xcodebuild-test.log"
+  [[ ! -e "$result_bundle" ]] || die "result bundle already exists (use a fresh --out-dir): $result_bundle"
+
+  local only_args=()
+  if [[ $# -gt 0 ]]; then
+    local spec
+    for spec in "$@"; do
+      [[ -n "$spec" ]] && only_args+=("-only-testing:$spec")
+    done
+  fi
+
+  set +e
+  if [[ ${#only_args[@]} -gt 0 ]]; then
+    DEVELOPER_DIR="$DEV_DIR" "$XB" \
+      -project "$repo/NTSWidgetHost.xcodeproj" \
+      -scheme NTSWidgetHost \
+      -destination 'platform=macOS' \
+      -derivedDataPath "$scratch/DerivedData" \
+      -resultBundlePath "$result_bundle" \
+      "${only_args[@]}" \
+      test 2>&1 | tee "$test_log"
+  else
+    DEVELOPER_DIR="$DEV_DIR" "$XB" \
+      -project "$repo/NTSWidgetHost.xcodeproj" \
+      -scheme NTSWidgetHost \
+      -destination 'platform=macOS' \
+      -derivedDataPath "$scratch/DerivedData" \
+      -resultBundlePath "$result_bundle" \
+      test 2>&1 | tee "$test_log"
+  fi
+  local status=${PIPESTATUS[0]}
+  set -e
+
+  local align_paths
+  align_paths="$(awk '/ALIGNMENT_RENDER: / { sub(/^.*ALIGNMENT_RENDER: /, ""); print }' "$test_log" | sort -u || true)"
+  if [[ -n "$align_paths" ]]; then
+    mkdir -p "$out_dir/alignment"
+    while IFS= read -r align_file; do
+      [[ -f "$align_file" ]] && cp "$align_file" "$out_dir/alignment/"
+    done <<< "$align_paths"
+  fi
+
+  if [[ "$status" -ne 0 ]]; then
+    die "xcodebuild test failed with exit $status (log: $test_log)"
+  fi
+
+  echo "test_log: $test_log"
+  echo "result_bundle: $result_bundle"
+}
+
+main() {
+  [[ $# -ge 1 ]] || { usage; exit 1; }
+  local cmd="$1"
+  shift
+
+  if [[ "$cmd" == "-h" || "$cmd" == "--help" ]]; then
+    usage
+    exit 0
+  fi
+
+  local repo="$DEFAULT_REPO"
+  local out_dir=""
+  local scratch_dir=""
+  local only_specs=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo)
+        [[ $# -ge 2 ]] || die "--repo requires a directory"
+        repo="$2"
+        shift 2
+        ;;
+      --out-dir)
+        [[ $# -ge 2 ]] || die "--out-dir requires a directory"
+        out_dir="$2"
+        shift 2
+        ;;
+      --scratch-dir)
+        [[ $# -ge 2 ]] || die "--scratch-dir requires a directory"
+        scratch_dir="$2"
+        shift 2
+        ;;
+      --only)
+        [[ $# -ge 2 ]] || die "--only requires a test identifier"
+        only_specs+=("$2")
+        shift 2
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        die "unknown option: $1"
+        ;;
+    esac
+  done
+
+  repo="$(cd "$repo" && pwd -P)"
+  local run_id
+  run_id="$(make_run_id "$repo")"
+
+  case "$cmd" in
+    doctor)
+      cmd_doctor "$repo"
+      ;;
+    build-preview)
+      [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
+      cmd_build_preview "$repo" "$scratch_dir"
+      ;;
+    test)
+      [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
+      [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
+      if [[ ${#only_specs[@]} -gt 0 ]]; then
+        cmd_test "$repo" "$out_dir" "$scratch_dir" "${only_specs[@]}"
+      else
+        cmd_test "$repo" "$out_dir" "$scratch_dir"
+      fi
+      ;;
+    render)
+      [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
+      [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
+      cmd_render "$repo" "$out_dir" "$scratch_dir"
+      ;;
+    cleanup)
+      cleanup_scratch "$repo" "$scratch_dir" "$out_dir"
+      ;;
+    run)
+      [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
+      [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
+      assert_outside_repo "out-dir" "$repo" "$out_dir"
+      assert_outside_repo "scratch-dir" "$repo" "$scratch_dir"
+      mkdir -p "$out_dir" "$scratch_dir"
+      trap 'cleanup_scratch "$repo" "$scratch_dir" "$out_dir"' EXIT
+
+      cmd_doctor "$repo" | tee "$out_dir/doctor.log"
+      if [[ ${#only_specs[@]} -gt 0 ]]; then
+        cmd_test "$repo" "$out_dir" "$scratch_dir" "${only_specs[@]}"
+      else
+        cmd_test "$repo" "$out_dir" "$scratch_dir"
+      fi
+      cmd_render "$repo" "$out_dir" "$scratch_dir"
+
+      cleanup_scratch "$repo" "$scratch_dir" "$out_dir"
+      trap - EXIT
+
+      [[ -f "$out_dir/doctor.log" ]] || die "missing doctor.log after cleanup"
+      [[ -f "$out_dir/xcodebuild-test.log" ]] || die "missing xcodebuild-test.log after cleanup"
+      [[ -d "$out_dir/test-results.xcresult" ]] || die "missing test-results.xcresult after cleanup"
+      [[ -f "$out_dir/previews/manifest.txt" ]] || die "missing previews/manifest.txt after cleanup"
+
+      echo "=== verify-nts-widget complete ==="
+      echo "evidence_dir: $out_dir"
+      ;;
+    *)
+      die "unknown command: $cmd"
+      ;;
+  esac
+}
+
+main "$@"
