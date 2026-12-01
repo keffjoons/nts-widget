@@ -1,0 +1,78 @@
+{
+  "source": "elevenlabs-api",
+  "clips": [
+    {
+      "file": "channel_press.caf",
+      "prompt": "One crisp click-thock from depressing a concave matte-plastic mechanical pushbutton on a vintage tabletop radio. Close mic, a sharp snap backed by a short solid low-mid plastic thud. Immediate attack, dry, no release click, no voices, no music, no ambience.",
+      "generation_duration_seconds": 0.5,
+      "prompt_influence": 0.73,
+      "mastered_duration_seconds": 0.14,
+      "onset_ms": 2.0,
+      "peak_dbfs": -2.56,
+      "rms_dbfs": -25.0,
+      "bytes": 7700,
+      "sha256": "93ae2a83c929a7f41e3d188e93d9e0ed84a5159871cdc6f822eafae61dc36e2d"
+    },
+    {
+      "file": "dial_detent.caf",
+      "prompt": "One small, crisp machined-metal rotary encoder detent tick on a premium hi-fi dial, close mic. Very fast defined attack, tight and dry, a tiny metal snap with no ringing. One step only. No other movement, music or ambience.",
+      "generation_duration_seconds": 0.5,
+      "prompt_influence": 0.73,
+      "mastered_duration_seconds": 0.12,
+      "onset_ms": 0.0,
+      "peak_dbfs": -3.21,
+      "rms_dbfs": -23.79,
+      "bytes": 7190,
+      "sha256": "bdf453c80b6115a17812617e91317eea9d95f0fd0e18e6af54029bc618013a7a"
+    },
+    {
+      "file": "cap_play.caf",
+      "prompt": "Single close-miked brushed-aluminum mechanical power switch clicking on. Bright positive snap with a tiny solid metallic body, then silence. One engaging click, dry and up front, no electronic beep, music or ambience.",
+      "generation_duration_seconds": 0.55,
+      "prompt_influence": 0.72,
+      "mastered_duration_seconds": 0.16,
+      "onset_ms": 0.0,
+      "peak_dbfs": -2.28,
+      "rms_dbfs": -25.78,
+      "bytes": 8210,
+      "sha256": "7da4e88203dd1460fdcfd3bb255c7a7027a8bed63b03fcd8de5799bda9ed0f4d"
+    },
+    {
+      "file": "cap_pause.caf",
+      "prompt": "Single close-miked brushed-aluminum mechanical power switch disengaging. A soft damped, rounded toggle click with a short dry mechanical clack. One switch release only, no electronic beep, music or ambience.",
+      "generation_duration_seconds": 0.55,
+      "prompt_influence": 0.72,
+      "mastered_duration_seconds": 0.16,
+      "onset_ms": 2.0,
+      "peak_dbfs": -3.32,
+      "rms_dbfs": -28.13,
+      "bytes": 8210,
+      "sha256": "ef4ef976fb556590907b331a42752b7a360c9a889aece0c58fb6365f953175f0"
+    },
+    {
+      "file": "airplay_click.caf",
+      "prompt": "One delicate precision microswitch tap recessed in anodized aluminum. A tiny focused, crisp fingertip tick, close mic, dry and short. No double click, beep, voices, room noise or music.",
+      "generation_duration_seconds": 0.5,
+      "prompt_influence": 0.7,
+      "mastered_duration_seconds": 0.12,
+      "onset_ms": 2.0,
+      "peak_dbfs": -2.0,
+      "peak_ms": 4.771,
+      "rms_dbfs": -26.83,
+      "bytes": 7190,
+      "sha256": "c3eabe92687188acca33a4f02e983e8bb762062f32c105eee916fee9f5432c87"
+    },
+    {
+      "file": "tuner_lock.caf",
+      "prompt": "A charming miniature vintage FM analog radio tuning cue in under a third of a second: immediate soft filtered micro-swoosh, then a tiny clean warm lock-in blip and quick soft decay. Gentle, smooth, no harsh static, no clicking, voices, music or room ambience.",
+      "generation_duration_seconds": 0.7,
+      "prompt_influence": 0.68,
+      "mastered_duration_seconds": 0.3,
+      "onset_ms": 0.0,
+      "peak_dbfs": -13.86,
+      "rms_dbfs": -25.01,
+      "bytes": 11780,
+      "sha256": "282de2b149e25112aabfcf8ca992e644c8e6402c60d811344896bb92461da98a"
+    }
+  ]
+}

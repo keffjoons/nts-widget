@@ -2,6 +2,7 @@ import Foundation
 
 enum AppConstants {
     static let sharedPlayerStateKey = "sharedPlayerState"
+    static let sfxEnabledKey = "sfxEnabled"
 
     /// URL scheme the widget's controls open the host app with. Must match
     /// `CFBundleURLTypes` in NTSWidgetHost/Info.plist. See `WidgetAction` for
