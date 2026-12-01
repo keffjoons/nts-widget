@@ -123,28 +123,59 @@ default_scratch_dir() {
   printf '%s/verify-nts-widget-scratch-%s' "$tmp_root" "$run_id"
 }
 
+# Print the canonical scratch path, or exit non-zero if deleting it could reach
+# anything but disposable scratch. Symlinks (/tmp -> /private/tmp) and missing
+# leaves resolve through the nearest existing ancestor.
+canonical_scratch_dir() {
+  local repo="$1"
+  local scratch="$2"
+  local out_dir="${3:-}"
+  [[ -n "$scratch" ]] || die "scratch-dir path must not be empty"
+  python3 - "$scratch" "$repo" "$out_dir" "$HOME" "${TMPDIR:-}" <<'PY'
+import os, sys
+scratch_arg, repo_arg, out_arg, home_arg, tmpdir_arg = sys.argv[1:]
+
+def canonical(path):
+    return os.path.realpath(os.path.abspath(path))
+
+def contains(parent, child):
+    return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
+
+scratch = canonical(scratch_arg)
+
+def refuse(reason):
+    sys.exit(f"error: refusing scratch-dir {scratch_arg} ({scratch}): {reason}")
+
+repo = canonical(repo_arg)
+temp_roots = {canonical("/tmp"), canonical("/private/tmp")}
+if tmpdir_arg:
+    temp_roots.add(canonical(tmpdir_arg))
+if scratch in {"/", canonical(home_arg), repo, "/tmp", "/private/tmp"} | temp_roots:
+    refuse("it is /, HOME, a temp root, or the repository")
+if contains(repo, scratch):
+    refuse(f"it is inside the repository checkout {repo}")
+if contains(scratch, repo):
+    refuse(f"it contains the repository checkout {repo}")
+if out_arg and contains(scratch, canonical(out_arg)):
+    refuse(f"it contains the evidence out-dir {canonical(out_arg)}")
+if not any(scratch.startswith(root + os.sep) for root in temp_roots):
+    refuse(f"it is not strictly inside {' or '.join(sorted(temp_roots))}")
+print(scratch)
+PY
+}
+
 cleanup_scratch() {
   local repo="$1"
   local scratch="$2"
   local out_dir="${3:-}"
   [[ -n "$scratch" ]] || die "cleanup requires --scratch-dir"
-  local real_scratch real_home real_out
-  real_scratch="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$scratch")"
-  real_home="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME")"
-  [[ "$real_scratch" != "/" ]] || die "refusing to delete /"
-  [[ "$real_scratch" != "$real_home" ]] || die "refusing to delete HOME"
-  assert_outside_repo "scratch-dir" "$repo" "$scratch"
-  if [[ -n "$out_dir" ]]; then
-    real_out="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
-    if [[ "$real_scratch" == "$real_out" ]] || is_inside_dir "$real_scratch" "$real_out"; then
-      die "refusing to delete scratch-dir because it overlaps evidence out-dir: $scratch"
-    fi
-  fi
-  if [[ -d "$scratch" ]]; then
-    rm -rf "$scratch"
-    echo "cleaned scratch: $scratch"
+  local real_scratch
+  real_scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
+  if [[ -d "$real_scratch" ]]; then
+    rm -rf -- "$real_scratch"
+    echo "cleaned scratch: $real_scratch"
   else
-    echo "scratch already absent: $scratch"
+    echo "scratch already absent: $real_scratch"
   fi
 }
 
@@ -163,8 +194,9 @@ preview_layout() {
   fi
 }
 
+# Comment-aware: a commented-out, nested, or late guard does not count.
 has_xctest_guard() {
-  grep -q 'environment\["XCTestConfigurationFilePath"\]' "$1/$HOST_APP_SOURCE" 2>/dev/null
+  python3 "$SCRIPT_DIR/check_xctest_guard.py" "$1/$HOST_APP_SOURCE"
 }
 
 cmd_doctor() {
@@ -274,7 +306,7 @@ cmd_doctor() {
 cmd_build_preview() {
   local repo="$1"
   local scratch="$2"
-  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  canonical_scratch_dir "$repo" "$scratch" >/dev/null || exit 1
   mkdir -p "$scratch"
 
   local bin="$scratch/render-preview"
@@ -299,7 +331,7 @@ cmd_render() {
   local out_dir="$2"
   local scratch="$3"
   assert_outside_repo "out-dir" "$repo" "$out_dir"
-  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  canonical_scratch_dir "$repo" "$scratch" "$out_dir" >/dev/null || exit 1
 
   local layout expected_previews
   layout="$(preview_layout "$repo")"
@@ -360,7 +392,7 @@ cmd_test() {
   shift 3
 
   assert_outside_repo "out-dir" "$repo" "$out_dir"
-  assert_outside_repo "scratch-dir" "$repo" "$scratch"
+  canonical_scratch_dir "$repo" "$scratch" "$out_dir" >/dev/null || exit 1
   mkdir -p "$out_dir" "$scratch"
 
   # Hosted tests launch the host app; without the guard it would start the
@@ -501,7 +533,7 @@ main() {
       [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
       [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
       assert_outside_repo "out-dir" "$repo" "$out_dir"
-      assert_outside_repo "scratch-dir" "$repo" "$scratch_dir"
+      canonical_scratch_dir "$repo" "$scratch_dir" "$out_dir" >/dev/null || exit 1
       mkdir -p "$out_dir" "$scratch_dir"
       trap 'cleanup_scratch "$repo" "$scratch_dir" "$out_dir"' EXIT
 

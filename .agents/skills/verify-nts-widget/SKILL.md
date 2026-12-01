@@ -82,7 +82,7 @@ Run a single test class or method with `--only` (repeatable):
 	--only NTSWidgetHostTests/RadioPlayerServiceTests
 ```
 
-`test` refuses to start unless the XCTest startup guard exists. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
+`test` refuses to start unless `NTSWidgetHostApp.init()` begins with a live `if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { ... return }` guard ahead of any host service. `scripts/check_xctest_guard.py` strips Swift comments and string literals first, so a commented-out, nested, `#if`-wrapped, or late guard fails. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
 
 Build and run the renderer for the current checkout:
 
@@ -116,7 +116,7 @@ The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces s
 - `previews/02-medium-mixtape.png` (`676x296`) shows medium playing Island Time.
 - `previews/03-large-nts1.png` (`676x708`) shows large playing NTS 1.
 - `previews/04-large-mixtape.png` (`676x708`) shows large playing Island Time.
-- `previews/05-large-volume-low.png` (`676x708`) shows large playing Sheet Music at 20% volume.
+- `previews/05-large-volume-low.png` (`676x708`) shows large playing Sheet Music. The fixture sets 20% volume, but this faceplate has no volume slider, so the PNG does not show volume.
 - `previews/06-medium-mixtape-paused.png` (`676x296`) shows medium with Island Time paused.
 
 The `ticker` layout (the simplified faceplate with the sliding live ticker) produces 18 PNGs. Medium files measure `676x296` and large files `676x708`:
@@ -147,7 +147,7 @@ Remove only the disposable scratch directory (`DerivedData` and the compiled `re
 	--out-dir "$OUT_DIR"
 ```
 
-The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. `cleanup` refuses to delete `/`, `$HOME`, anything inside the repository, or anything overlapping `--out-dir`. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
+The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. Every subcommand canonicalizes `--scratch-dir` (resolving symlinks such as `/tmp` and missing leaves) before use. It refuses `/`, `$HOME`, `/tmp`, `/private/tmp`, `$TMPDIR`, the repository, anything inside or containing the repository, anything containing `--out-dir`, and anything not strictly inside `/private/tmp` or `$TMPDIR`. It exits non-zero before calling `rm`. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
 
 After cleanup, verify that `$OUT_DIR/xcodebuild-test.log`, `$OUT_DIR/test-results.xcresult`, and `$OUT_DIR/previews/manifest.txt` still exist on disk.
 
