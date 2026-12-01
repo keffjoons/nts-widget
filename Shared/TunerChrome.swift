@@ -169,6 +169,42 @@ enum TunerArtwork {
     }
 }
 
+enum TunerFont {
+    static let postScriptName = "DepartureMono-Regular"
+    /// Set by the preview renderer, which runs outside an app bundle.
+    static var directory: URL?
+
+    static var isLoaded: Bool { NSFont(name: postScriptName, size: 11) != nil }
+
+    @discardableResult
+    static func ensureRegistered() -> Bool {
+        if isLoaded { return true }
+
+        let candidates = [
+            directory?.appendingPathComponent("\(postScriptName).otf"),
+            Bundle.main.url(forResource: postScriptName, withExtension: "otf", subdirectory: "Fonts"),
+            Bundle.main.url(forResource: postScriptName, withExtension: "otf"),
+        ]
+        for url in candidates.compactMap({ $0 }) {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            if isLoaded { return true }
+        }
+        return false
+    }
+
+    static func font(size: CGFloat) -> Font {
+        precondition(ensureRegistered(), "Missing bundled font: \(postScriptName)")
+        return .custom(postScriptName, fixedSize: size)
+    }
+
+    static func nsFont(size: CGFloat) -> NSFont {
+        guard ensureRegistered(), let font = NSFont(name: postScriptName, size: size) else {
+            preconditionFailure("Missing bundled font: \(postScriptName)")
+        }
+        return font
+    }
+}
+
 // MARK: - Actions (URLs for the widget, inert when rendering previews)
 
 struct TunerActions {
@@ -319,6 +355,15 @@ struct FaceplateLayout {
     var mediumChannelWidth: CGFloat { (leftWidth - Self.seamWidth) / 2 }
     var mediumReadoutHeight: CGFloat { max(0, size.height - Self.mediumButtonsHeight - Self.seamWidth) }
 
+    var channelModule: ChannelModuleLayout {
+        let compact = family == .systemMedium
+        let cell = CGSize(
+            width: compact ? mediumChannelWidth : leftWidth,
+            height: compact ? Self.mediumButtonsHeight : moduleHeight
+        )
+        return ChannelModuleLayout(size: cell, compact: compact)
+    }
+
     /// Medium only: the left-column plate under the channel buttons that
     /// holds the readout box (`ReadoutLayout`).
     var mediumReadoutFrame: CGRect {
@@ -338,7 +383,7 @@ struct FaceplateLayout {
 
     var dialSide: CGFloat {
         // Leave room for the corner controls when the medium dial plate narrows.
-        let cornerClearance = family == .systemMedium ? Self.cornerInset : 0
+        let cornerClearance: CGFloat = family == .systemMedium ? 25 : 0
         return min(dialFrame.width - cornerClearance, dialFrame.height)
     }
     var dialScale: CGFloat { dialSide / 148 }
@@ -359,11 +404,7 @@ struct FaceplateLayout {
     var jogRadius: CGFloat { ringRadius - mixtapeIconSize / 2 - dialSide * 0.044 }
 
     var dialCenter: CGPoint {
-        if family == .systemMedium {
-            let preferredX = min(dialFrame.width / 2, dialSide / 2 + 6)
-            return CGPoint(x: preferredX, y: dialFrame.height / 2)
-        }
-        return CGPoint(x: dialFrame.width / 2, y: dialFrame.height / 2)
+        CGPoint(x: dialFrame.width / 2, y: dialFrame.height / 2)
     }
 
     /// Dial-local centre of the glyph at `position` (clockwise from 12:00).
@@ -408,6 +449,24 @@ struct FaceplateLayout {
     }
 }
 
+/// Cell-local coordinates shared by the two channel modules.
+struct ChannelModuleLayout {
+    let size: CGSize
+    let compact: Bool
+
+    var buttonCenter: CGPoint { CGPoint(x: size.width / 2, y: size.height / 2) }
+    var buttonDiameter: CGFloat {
+        let verticalPadding: CGFloat = compact ? 26 : 32
+        return min(size.width * (compact ? 0.65 : 0.66), max(28, size.height - verticalPadding))
+    }
+
+    var ledSize: CGFloat { compact ? 5 : 5.5 }
+    var ledCenter: CGPoint {
+        let ledInset: CGFloat = compact ? 11 : 13
+        return CGPoint(x: size.width - ledInset, y: ledInset)
+    }
+}
+
 // MARK: - Readout geometry & marquee
 
 /// The recessed readout box and its two lanes, shared by the views, the
@@ -420,7 +479,7 @@ struct ReadoutLayout: Equatable {
     let family: WidgetFamily
     /// Widget-space frame of the recessed box.
     let boxFrame: CGRect
-    let cornerRadii: RectangleCornerRadii
+    let cornerRadius: CGFloat
 
     /// Medium: the box sits under the channel buttons in the left column.
     /// Large: it fills the deck under the faceplate, inset 12 pt.
@@ -428,27 +487,23 @@ struct ReadoutLayout: Equatable {
         self.family = family
         let faceplate = FaceplateLayout(widgetSize: widgetSize, family: family)
         let inset: CGFloat = family == .systemLarge ? 12 : 8
-        let outerRadius = FaceplateLayout.widgetCornerRadius - inset
+        cornerRadius = FaceplateLayout.widgetCornerRadius - inset
         if family == .systemLarge {
             let top = faceplate.size.height + FaceplateLayout.seamWidth
             let deck = CGRect(x: 0, y: top, width: widgetSize.width, height: max(0, widgetSize.height - top))
             boxFrame = deck.insetBy(dx: inset, dy: inset)
-            cornerRadii = RectangleCornerRadii(
-                topLeading: 10, bottomLeading: outerRadius, bottomTrailing: outerRadius, topTrailing: 10
-            )
         } else {
             boxFrame = faceplate.mediumReadoutFrame.insetBy(dx: inset, dy: inset)
-            cornerRadii = RectangleCornerRadii(
-                topLeading: 8, bottomLeading: outerRadius, bottomTrailing: 8, topTrailing: 8
-            )
         }
     }
 
     var rowInset: CGFloat { 12 }
     var cueVerticalInset: CGFloat { family == .systemLarge ? 8 : 7 }
     var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
-    var titleFontSize: CGFloat { family == .systemLarge ? 12 : 9.5 }
-    var titleFont: Font { .system(size: titleFontSize, weight: .medium) }
+    var titleFontSize: CGFloat { family == .systemLarge ? 11 : 9.5 }
+    var detailFontSize: CGFloat { 9 }
+    var titleFont: Font { TunerFont.font(size: titleFontSize) }
+    var detailFont: Font { TunerFont.font(size: detailFontSize) }
 
     /// Visible width a title gets before it has to slide.
     var laneWidth: CGFloat {
@@ -458,7 +513,7 @@ struct ReadoutLayout: Equatable {
     /// CoreText advance width of `title` in the lane font, rounded up to a
     /// whole point so marquee loops land on identical pixel positions.
     func titleWidth(_ title: String) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: titleFontSize, weight: .medium)
+        let font = TunerFont.nsFont(size: titleFontSize)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
         return ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
     }
@@ -597,6 +652,7 @@ private struct HardwareFaceplate: View {
 
     var body: some View {
         let size = layout.size
+        let channel = layout.channelModule
         HStack(spacing: 0) {
             if layout.family == .systemLarge {
                 VStack(spacing: 0) {
@@ -604,17 +660,15 @@ private struct HardwareFaceplate: View {
                         station: .nts1,
                         snapshot: snapshot,
                         actions: actions,
-                        compact: false
+                        layout: channel
                     )
-                    .frame(height: layout.moduleHeight)
                     Seam(axis: .horizontal)
                     ChannelModule(
                         station: .nts2,
                         snapshot: snapshot,
                         actions: actions,
-                        compact: false
+                        layout: channel
                     )
-                    .frame(height: layout.moduleHeight)
                 }
                 .frame(width: layout.leftWidth)
             } else {
@@ -624,17 +678,15 @@ private struct HardwareFaceplate: View {
                             station: .nts1,
                             snapshot: snapshot,
                             actions: actions,
-                            compact: true
+                            layout: channel
                         )
-                        .frame(width: layout.mediumChannelWidth)
                         Seam(axis: .vertical)
                         ChannelModule(
                             station: .nts2,
                             snapshot: snapshot,
                             actions: actions,
-                            compact: true
+                            layout: channel
                         )
-                        .frame(width: layout.mediumChannelWidth)
                     }
                     .frame(height: FaceplateLayout.mediumButtonsHeight)
 
@@ -662,45 +714,34 @@ private struct ChannelModule: View {
     let station: Station
     let snapshot: TunerSnapshot
     let actions: TunerActions
-    let compact: Bool
+    let layout: ChannelModuleLayout
 
     private var isRed: Bool { station == .nts1 }
 
     var body: some View {
-        GeometryReader { geo in
-            let ledSize: CGFloat = compact ? 5 : 5.5
-            let ledInsetRight: CGFloat = compact ? 11 : 13
-            let ledInsetTop: CGFloat = compact ? 11 : (isRed ? 14 : 12)
-            let verticalPadding: CGFloat = compact ? 26 : 32
-            let diameter = min(
-                geo.size.width * (compact ? 0.65 : 0.66),
-                max(28, geo.size.height - verticalPadding)
+        ZStack(alignment: .topLeading) {
+            Plate()
+
+            StatusLED(
+                isOn: snapshot.isActive(station),
+                fault: snapshot.failed && snapshot.current == station,
+                size: layout.ledSize
             )
-            let buttonCenterY = geo.size.height / 2 + (compact ? 4 : 3)
+            .position(layout.ledCenter)
 
-            ZStack(alignment: .topLeading) {
-                Plate()
-
-                StatusLED(
-                    isOn: snapshot.isActive(station),
-                    fault: snapshot.failed && snapshot.current == station,
-                    size: ledSize
+            ActionLink(actions: actions, destination: actions.play(station)) {
+                ConcaveButton(
+                    rim: isRed ? Theme.Hardware.redRim : Theme.Hardware.boneRim,
+                    bowlTop: isRed ? Theme.Hardware.redBowlTop : Theme.Hardware.boneBowlTop,
+                    bowlBottom: isRed ? Theme.Hardware.redBowlBottom : Theme.Hardware.boneBowlBottom,
+                    diameter: layout.buttonDiameter
                 )
-                .position(x: geo.size.width - ledInsetRight, y: ledInsetTop)
-
-                ActionLink(actions: actions, destination: actions.play(station)) {
-                    ConcaveButton(
-                        rim: isRed ? Theme.Hardware.redRim : Theme.Hardware.boneRim,
-                        bowlTop: isRed ? Theme.Hardware.redBowlTop : Theme.Hardware.boneBowlTop,
-                        bowlBottom: isRed ? Theme.Hardware.redBowlBottom : Theme.Hardware.boneBowlBottom,
-                        diameter: diameter
-                    )
-                    .contentShape(Circle())
-                }
-                .accessibilityLabel("Play \(station.displayName)")
-                .position(x: geo.size.width / 2, y: buttonCenterY)
+                .contentShape(Circle())
             }
+            .accessibilityLabel("Play \(station.displayName)")
+            .position(layout.buttonCenter)
         }
+        .frame(width: layout.size.width, height: layout.size.height)
     }
 }
 
@@ -1077,7 +1118,7 @@ private struct LiveReadout: View {
     let marquee: MarqueePosition
 
     var body: some View {
-        let shape = UnevenRoundedRectangle(cornerRadii: layout.cornerRadii, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
         VStack(spacing: 0) {
             LiveLaneRow(item: snapshot.laneItem(for: .nts1), actions: actions, layout: layout, marquee: marquee)
                 .frame(height: layout.rowHeight)
@@ -1134,8 +1175,7 @@ private struct LiveLaneRow: View {
                     MarqueeTitle(item: item, layout: layout, presentation: presentation, position: marquee)
                     if isLarge, let detail = item.detail {
                         Text(detail)
-                            .font(.system(size: 9))
-                            .monospacedDigit()
+                            .font(layout.detailFont)
                             .foregroundStyle(item.isFault ? Theme.Hardware.ledFault : Theme.muted)
                             .lineLimit(1)
                             .truncationMode(.tail)
