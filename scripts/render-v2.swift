@@ -77,13 +77,14 @@ struct PreviewRenderer {
             _ current: Station?,
             dialed: Station,
             playing: Bool = true,
+            connecting: Bool = false,
             ch1: TunerSnapshot.ChannelInfo = nts1,
             ch2: TunerSnapshot.ChannelInfo = nts2
         ) -> TunerSnapshot {
             TunerSnapshot(
                 current: current,
-                isPlaying: playing,
-                isConnecting: false,
+                isPlaying: playing && !connecting,
+                isConnecting: connecting,
                 failed: false,
                 dialedMixtape: dialed,
                 volume: 1.0,
@@ -95,6 +96,9 @@ struct PreviewRenderer {
         let nts1Playing = snapshot(.nts1, dialed: .poolside)
         let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime)
         let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, playing: false)
+        let mixtapeLongName = snapshot(.fieldRecordings, dialed: .fieldRecordings)
+        let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, playing: false, connecting: true)
+        let idleState = snapshot(nil, dialed: .poolside, playing: false)
         let longAndMissing = snapshot(.nts2, dialed: .sheetMusic, ch1: longTitleNTS1, ch2: emptyChannel)
 
         let medium = CGSize(width: 338, height: 148)
@@ -134,6 +138,12 @@ struct PreviewRenderer {
         write(card(.systemMedium, longAndMissing, ticker: .nts2, size: medium), "\(outDir)/11-medium-missing-metadata.png")
         write(card(.systemLarge, longAndMissing, ticker: .nts1, size: large), "\(outDir)/12-large-long-title.png")
         write(card(.systemLarge, longAndMissing, ticker: .nts2, size: large), "\(outDir)/13-large-missing-metadata.png")
+        // Long active mixtape name, paused large mixtape, connecting mixtape, and idle standby.
+        write(card(.systemMedium, mixtapeLongName, ticker: .nts1, size: medium), "\(outDir)/14-medium-mixtape-long-name.png")
+        write(card(.systemLarge, mixtapeLongName, ticker: .nts1, size: large), "\(outDir)/15-large-mixtape-long-name.png")
+        write(card(.systemLarge, mixtapePaused, ticker: .nts2, size: large), "\(outDir)/16-large-mixtape-paused.png")
+        write(card(.systemMedium, mixtapeConnecting, ticker: .nts2, size: medium), "\(outDir)/17-medium-mixtape-connecting.png")
+        write(card(.systemLarge, idleState, ticker: .nts1, size: large), "\(outDir)/18-large-idle.png")
 
         if let motionDir {
             do {

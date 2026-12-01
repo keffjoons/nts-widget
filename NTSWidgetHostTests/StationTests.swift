@@ -99,6 +99,33 @@ final class StationTests: XCTestCase {
         XCTAssertFalse(TunerSnapshot.from(state).mixtapeIsOn, "a live channel is not a mixtape")
     }
 
+    func testActiveMixtapeRequiresPlayingOrConnectingMixtape() {
+        XCTAssertNil(TunerSnapshot.from(.idle()).activeMixtape)
+
+        var state = SharedPlayerState.idle()
+        state.currentStation = .fieldRecordings
+        state.dialedMixtape = .fieldRecordings
+        state.isPlaying = true
+        state.statusText = "Playing Field Recordings"
+        XCTAssertEqual(TunerSnapshot.from(state).activeMixtape, .fieldRecordings)
+
+        state.statusText = "Connecting Field Recordings"
+        XCTAssertEqual(TunerSnapshot.from(state).activeMixtape, .fieldRecordings)
+
+        state.isPlaying = false
+        state.statusText = "Paused"
+        XCTAssertNil(TunerSnapshot.from(state).activeMixtape)
+
+        state.isPlaying = true
+        state.statusText = "Unavailable"
+        XCTAssertNil(TunerSnapshot.from(state).activeMixtape)
+
+        state.statusText = "Playing NTS 1"
+        state.currentStation = .nts1
+        state.lastError = nil
+        XCTAssertNil(TunerSnapshot.from(state).activeMixtape, "live channel must not expose dialedMixtape as active")
+    }
+
     func testFaultFlagsTheFailedSource() {
         var state = SharedPlayerState.idle()
         state.currentStation = .islandTime
@@ -132,19 +159,19 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(large.dialFrame.maxX, large.size.width)
     }
 
-    func testIconsAreLargerThanPreviousBaseline() {
+    func testIconsAndRecessedAirPlayFitFaceplateGeometry() {
         XCTAssertGreaterThanOrEqual(medium.mixtapeIconSize, 14.5)
         XCTAssertGreaterThanOrEqual(large.mixtapeIconSize, 19.5)
-        XCTAssertGreaterThan(medium.channelBadgeSize, 12)
-        XCTAssertGreaterThan(large.channelBadgeSize, 15)
-        XCTAssertGreaterThan(medium.airplayIconSize, 12)
-        XCTAssertGreaterThan(large.airplayIconSize, 12)
+        XCTAssertLessThanOrEqual(medium.airplayWellSize, FaceplateLayout.airplayButtonSide)
+        XCTAssertLessThanOrEqual(large.airplayWellSize, FaceplateLayout.airplayButtonSide)
+        XCTAssertLessThan(medium.airplayIconSize, medium.airplayWellSize - 6)
+        XCTAssertLessThan(large.airplayIconSize, large.airplayWellSize - 6)
     }
 
     func testMediumTickerFitsInsideLeftPanelBelowButtons() {
         XCTAssertEqual(medium.mediumTickerFrame.minX, 0)
         XCTAssertEqual(medium.mediumTickerFrame.width, medium.leftWidth)
-        XCTAssertGreaterThan(medium.mediumTickerFrame.height, 40)
+        XCTAssertGreaterThan(medium.mediumTickerFrame.height, 55)
         XCTAssertLessThanOrEqual(medium.mediumTickerFrame.maxY, medium.size.height)
         XCTAssertFalse(medium.mediumTickerFrame.intersects(medium.dialFrame))
     }

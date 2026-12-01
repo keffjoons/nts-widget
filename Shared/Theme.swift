@@ -24,7 +24,7 @@ enum Theme {
         static let led = Color(hex: 0xFFFDF8)
         /// Failure LED — the one red that isn't a button.
         static let ledFault = Color(hex: 0xE0330C)
-        /// Silkscreened badges ("1", "2").
+        /// Bright silkscreen pointer triangle on the jog wheel.
         static let badge = Color(hex: 0xF4F4F1)
 
         static let redRim = Color(hex: 0xB5332A)

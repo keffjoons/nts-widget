@@ -32,6 +32,13 @@ enum LiveTickerChannel: Int, CaseIterable, Equatable, Sendable {
         case .nts2: return .nts1
         }
     }
+
+    var cueColor: Color {
+        switch self {
+        case .nts1: return Theme.Hardware.redBowlBottom
+        case .nts2: return Theme.Hardware.boneRim
+        }
+    }
 }
 
 /// One slide of the shared now-playing readout. Always bound to either NTS 1
@@ -161,6 +168,13 @@ struct TunerSnapshot: Equatable {
 
     /// Any Infinite Mixtape playing or connecting.
     var mixtapeIsOn: Bool { isOn && current.map { !$0.isLive } == true }
+
+    /// The mixtape currently playing or connecting (nil when idle, paused,
+    /// failed, or tuned to a live channel).
+    var activeMixtape: Station? {
+        guard mixtapeIsOn, !failed, let current, !current.isLive else { return nil }
+        return current
+    }
 
     /// The dialed mixtape's glyph glows only while it is playing or
     /// connecting, so it goes dark together with the mixtape LED on pause.
@@ -372,7 +386,7 @@ struct FaceplateLayout {
     /// Square tap target for the AirPlay route picker button.
     static let airplayButtonSide: CGFloat = 24
     /// Height of the side-by-side NTS 1 / NTS 2 strip in the medium faceplate.
-    static let mediumButtonsHeight: CGFloat = 90
+    static let mediumButtonsHeight: CGFloat = 82
 
     let size: CGSize
     let family: WidgetFamily
@@ -415,8 +429,8 @@ struct FaceplateLayout {
 
     // Icon & control sizing
 
-    var channelBadgeSize: CGFloat { family == .systemLarge ? 17 : 14.5 }
-    var airplayIconSize: CGFloat { family == .systemLarge ? 15.5 : 14.5 }
+    var airplayWellSize: CGFloat { family == .systemLarge ? 23 : 21 }
+    var airplayIconSize: CGFloat { family == .systemLarge ? 11.5 : 10.5 }
 
     // Dial unit (dial-local)
 
@@ -544,7 +558,6 @@ private struct HardwareFaceplate: View {
                         station: .nts1,
                         snapshot: snapshot,
                         actions: actions,
-                        badgeSize: layout.channelBadgeSize,
                         compact: false
                     )
                     .frame(height: layout.moduleHeight)
@@ -553,7 +566,6 @@ private struct HardwareFaceplate: View {
                         station: .nts2,
                         snapshot: snapshot,
                         actions: actions,
-                        badgeSize: layout.channelBadgeSize,
                         compact: false
                     )
                     .frame(height: layout.moduleHeight)
@@ -566,7 +578,6 @@ private struct HardwareFaceplate: View {
                             station: .nts1,
                             snapshot: snapshot,
                             actions: actions,
-                            badgeSize: layout.channelBadgeSize,
                             compact: true
                         )
                         .frame(width: layout.mediumChannelWidth)
@@ -575,7 +586,6 @@ private struct HardwareFaceplate: View {
                             station: .nts2,
                             snapshot: snapshot,
                             actions: actions,
-                            badgeSize: layout.channelBadgeSize,
                             compact: true
                         )
                         .frame(width: layout.mediumChannelWidth)
@@ -619,38 +629,31 @@ private struct ChannelModule: View {
     let station: Station
     let snapshot: TunerSnapshot
     let actions: TunerActions
-    let badgeSize: CGFloat
     let compact: Bool
 
     private var isRed: Bool { station == .nts1 }
 
     var body: some View {
         GeometryReader { geo in
-            let leftInset: CGFloat = compact ? 11 : 13
-            let rightInset: CGFloat = compact ? 10 : 11
-            let topInset: CGFloat = compact ? 10 : (isRed ? 13 : 10)
-            let bottomInset: CGFloat = compact ? 8 : (isRed ? 9 : 12)
-            let availableHeight = geo.size.height - topInset - badgeSize - bottomInset
+            let ledSize: CGFloat = compact ? 5 : 5.5
+            let ledInsetRight: CGFloat = compact ? 11 : 13
+            let ledInsetTop: CGFloat = compact ? 11 : (isRed ? 14 : 12)
+            let verticalPadding: CGFloat = compact ? 26 : 32
             let diameter = min(
-                geo.size.width * (compact ? 0.62 : 0.63),
-                max(26, availableHeight - 4)
+                geo.size.width * (compact ? 0.65 : 0.66),
+                max(28, geo.size.height - verticalPadding)
             )
-            let ledSize = max(4.5, badgeSize * 0.34)
+            let buttonCenterY = geo.size.height / 2 + (compact ? 4 : 3)
 
             ZStack(alignment: .topLeading) {
                 Plate()
-
-                StationIcon(station: station)
-                    .foregroundStyle(Theme.Hardware.badge)
-                    .frame(width: badgeSize, height: badgeSize)
-                    .offset(x: leftInset, y: topInset)
 
                 StatusLED(
                     isOn: snapshot.isActive(station),
                     fault: snapshot.failed && snapshot.current == station,
                     size: ledSize
                 )
-                .position(x: geo.size.width - rightInset - ledSize / 2, y: topInset + badgeSize / 2)
+                .position(x: geo.size.width - ledInsetRight, y: ledInsetTop)
 
                 ActionLink(actions: actions, destination: actions.play(station)) {
                     ConcaveButton(
@@ -662,7 +665,7 @@ private struct ChannelModule: View {
                     .contentShape(Circle())
                 }
                 .accessibilityLabel("Play \(station.displayName)")
-                .position(x: geo.size.width / 2, y: topInset + badgeSize + availableHeight / 2)
+                .position(x: geo.size.width / 2, y: buttonCenterY)
             }
         }
     }
@@ -770,6 +773,7 @@ private struct DialUnit: View {
 
             AirPlayKey(
                 actions: actions,
+                wellSize: layout.airplayWellSize,
                 iconSize: layout.airplayIconSize,
                 side: FaceplateLayout.airplayButtonSide
             )
@@ -792,20 +796,64 @@ private struct DialUnit: View {
     }
 }
 
-/// Silkscreened AirPlay icon in the bottom-right corner of the dial plate;
-/// tapping opens the host app's per-player AirPlay output picker.
+/// Recessed circular AirPlay control milled into the bottom-right corner of
+/// the dial plate, using the same monochrome silkscreen tone as the ring.
 private struct AirPlayKey: View {
     let actions: TunerActions
+    let wellSize: CGFloat
     let iconSize: CGFloat
     let side: CGFloat
 
     var body: some View {
         ActionLink(actions: actions, destination: actions.airplay) {
-            Image(systemName: "airplayaudio")
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.Hardware.socket, Theme.Hardware.obsidian],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.85), Color.white.opacity(0.11)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    )
+                    .frame(width: wellSize, height: wellSize)
+
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.Hardware.dialFaceShade, Theme.Hardware.obsidianLit.opacity(0.88)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.42), Color.white.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .frame(width: wellSize - 2.5, height: wellSize - 2.5)
+
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
+                    .offset(y: -0.25)
+            }
+            .frame(width: side, height: side)
+            .contentShape(Circle())
         }
         .accessibilityLabel("Choose AirPlay output")
     }
@@ -990,20 +1038,47 @@ private struct SilverCap: View {
 
 private enum TickerSlotStyle {
     case mediumCompact
+    case mediumWithMixtape
     case largeDeck
 
-    var cornerRadius: CGFloat { self == .mediumCompact ? 14 : 10 }
-    var badgeSize: CGFloat { self == .mediumCompact ? 14 : 15 }
-    var titleFontSize: CGFloat { self == .mediumCompact ? 9.5 : 10 }
-    var ledSize: CGFloat { self == .mediumCompact ? 4 : 4.5 }
+    var cornerRadius: CGFloat { self == .largeDeck ? 10 : 14 }
+    var indicatorHeight: CGFloat {
+        switch self {
+        case .mediumCompact: return 18
+        case .mediumWithMixtape: return 10.5
+        case .largeDeck: return 13
+        }
+    }
+    var titleFontSize: CGFloat {
+        switch self {
+        case .mediumCompact: return 9.5
+        case .mediumWithMixtape: return 8.5
+        case .largeDeck: return 10
+        }
+    }
+    var titleColor: Color {
+        self == .mediumWithMixtape ? Theme.ink.opacity(0.76) : Theme.ink
+    }
+    var fallbackColor: Color {
+        self == .mediumWithMixtape ? Theme.muted.opacity(0.75) : Theme.muted
+    }
+    var ledSize: CGFloat { self == .largeDeck ? 4.5 : 4 }
     var lineLimit: Int { self == .mediumCompact ? 2 : 1 }
-    var slotHeight: CGFloat { self == .mediumCompact ? 34 : 26 }
+    var slotHeight: CGFloat {
+        switch self {
+        case .mediumCompact: return 36
+        case .mediumWithMixtape: return 15
+        case .largeDeck: return 26
+        }
+    }
     var showsEndTime: Bool { self == .largeDeck }
 }
 
 /// One shared recessed now-playing readout that rotates between NTS 1 and NTS 2
 /// on the WidgetKit timeline. Slides vertically by default and switches to an
-/// opacity cross-fade when Reduce Motion is enabled.
+/// opacity cross-fade when Reduce Motion is enabled. On medium, displays a
+/// compact active mixtape header inside the same recessed window while a
+/// mixtape is playing or connecting.
 private struct NowPlayingTickerSlot: View {
     @Environment(\.accessibilityReduceMotion) private var environmentReduceMotion
 
@@ -1018,66 +1093,131 @@ private struct NowPlayingTickerSlot: View {
         let activeItem = snapshot.tickerItem(for: activeChannel)
         let reduceMotion = transitionPreview?.reduceMotion ?? environmentReduceMotion
 
-        ActionLink(actions: actions, destination: actions.play(activeItem.station)) {
-            HStack(spacing: 6) {
-                ZStack(alignment: .leading) {
-                    if let preview = transitionPreview {
-                        let outgoing = snapshot.tickerItem(for: preview.from)
-                        let incoming = snapshot.tickerItem(for: preview.to)
-                        let p = min(1, max(0, preview.progress))
+        if style == .mediumCompact, let mixtape = snapshot.activeMixtape {
+            VStack(spacing: 4) {
+                ActionLink(actions: actions, destination: actions.play(mixtape)) {
+                    HStack(spacing: 5.5) {
+                        StationIcon(station: mixtape)
+                            .frame(width: 11, height: 11)
+                            .foregroundStyle(Color.white)
+                            .shadow(color: .white.opacity(0.5), radius: 1.5)
 
-                        if preview.reduceMotion {
-                            TickerRowContent(item: outgoing, style: style)
-                                .opacity(1 - p)
-                            TickerRowContent(item: incoming, style: style)
-                                .opacity(p)
-                        } else {
-                            TickerRowContent(item: outgoing, style: style)
-                                .offset(y: -p * style.slotHeight)
-                                .opacity(1 - p * 0.85)
-                            TickerRowContent(item: incoming, style: style)
-                                .offset(y: (1 - p) * style.slotHeight)
-                                .opacity(0.15 + p * 0.85)
-                        }
-                    } else {
-                        TickerRowContent(item: activeItem, style: style)
-                            .id(activeItem.channel)
-                            .transition(reduceMotion ? .opacity : .push(from: .bottom))
+                        Text(mixtape.displayName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        StatusLED(isOn: true, fault: false, size: 4)
                     }
+                    .frame(height: 15)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, minHeight: style.slotHeight, maxHeight: style.slotHeight, alignment: .leading)
-                .clipped()
-                .animation(
-                    reduceMotion ? .easeInOut(duration: 0.25) : .easeInOut(duration: 0.38),
-                    value: activeItem.channel
-                )
+                .accessibilityLabel(mixtape.displayName)
+                .accessibilityValue(snapshot.isConnecting ? "Connecting" : "Playing")
 
-                StatusLED(isOn: activeItem.isActive, fault: activeItem.isFault, size: style.ledSize)
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.5)
 
-                TickerPageIndicator(activeChannel: activeItem.channel)
+                ActionLink(actions: actions, destination: actions.play(activeItem.station)) {
+                    HStack(spacing: 5) {
+                        tickerContent(
+                            activeItem: activeItem,
+                            reduceMotion: reduceMotion,
+                            rowStyle: .mediumWithMixtape
+                        )
+                        TickerPageIndicator(activeChannel: activeItem.channel, compact: true)
+                            .frame(width: 5.5)
+                    }
+                    .frame(height: TickerSlotStyle.mediumWithMixtape.slotHeight)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(activeItem.station.displayName), \(activeItem.accessibleTitle)")
+                .accessibilityValue("")
             }
-            .padding(.horizontal, style == .mediumCompact ? 9 : 10)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, maxHeight: style == .mediumCompact ? .infinity : 34, alignment: .leading)
-            .background(
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .background(recessedShell)
+        } else {
+            ActionLink(actions: actions, destination: actions.play(activeItem.station)) {
+                HStack(spacing: 6) {
+                    tickerContent(
+                        activeItem: activeItem,
+                        reduceMotion: reduceMotion,
+                        rowStyle: style
+                    )
+
+                    StatusLED(isOn: activeItem.isActive, fault: activeItem.isFault, size: style.ledSize)
+
+                    TickerPageIndicator(activeChannel: activeItem.channel, compact: false)
+                }
+                .padding(.horizontal, style == .largeDeck ? 10 : 9)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, maxHeight: style == .largeDeck ? 34 : .infinity, alignment: .leading)
+                .background(recessedShell)
+                .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
+            }
+            .accessibilityLabel("\(activeItem.station.displayName), \(activeItem.accessibleTitle)")
+            .accessibilityValue(activeItem.isActive ? "Playing" : "")
+        }
+    }
+
+    @ViewBuilder
+    private func tickerContent(
+        activeItem: NowPlayingTickerItem,
+        reduceMotion: Bool,
+        rowStyle: TickerSlotStyle
+    ) -> some View {
+        ZStack(alignment: .leading) {
+            if let preview = transitionPreview {
+                let outgoing = snapshot.tickerItem(for: preview.from)
+                let incoming = snapshot.tickerItem(for: preview.to)
+                let p = min(1, max(0, preview.progress))
+
+                if preview.reduceMotion {
+                    TickerRowContent(item: outgoing, style: rowStyle)
+                        .opacity(1 - p)
+                    TickerRowContent(item: incoming, style: rowStyle)
+                        .opacity(p)
+                } else {
+                    TickerRowContent(item: outgoing, style: rowStyle)
+                        .offset(y: -p * rowStyle.slotHeight)
+                        .opacity(1 - p * 0.85)
+                    TickerRowContent(item: incoming, style: rowStyle)
+                        .offset(y: (1 - p) * rowStyle.slotHeight)
+                        .opacity(0.15 + p * 0.85)
+                }
+            } else {
+                TickerRowContent(item: activeItem, style: rowStyle)
+                    .id(activeItem.channel)
+                    .transition(reduceMotion ? .opacity : .push(from: .bottom))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: rowStyle.slotHeight, maxHeight: rowStyle.slotHeight, alignment: .leading)
+        .clipped()
+        .animation(
+            reduceMotion ? .easeInOut(duration: 0.25) : .easeInOut(duration: 0.38),
+            value: activeItem.channel
+        )
+    }
+
+    private var recessedShell: some View {
+        RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+            .fill(Color.black.opacity(0.26))
+            .overlay(
                 RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .fill(Color.black.opacity(0.26))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.black.opacity(0.65), Color.white.opacity(0.07)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.75
-                            )
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.65), Color.white.opacity(0.07)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-        }
-        .accessibilityLabel("\(activeItem.station.displayName), \(activeItem.accessibleTitle)")
-        .accessibilityValue(activeItem.isActive ? "Playing" : "")
     }
 }
 
@@ -1086,14 +1226,15 @@ private struct TickerRowContent: View {
     let style: TickerSlotStyle
 
     var body: some View {
-        HStack(alignment: .center, spacing: 7) {
-            StationIcon(station: item.station)
-                .foregroundStyle(Theme.Hardware.badge)
-                .frame(width: style.badgeSize, height: style.badgeSize)
+        HStack(alignment: .center, spacing: style == .mediumWithMixtape ? 5.5 : 7) {
+            Capsule()
+                .fill(item.channel.cueColor)
+                .frame(width: 2.5, height: style.indicatorHeight)
+                .accessibilityHidden(true)
 
             Text(item.title)
                 .font(.system(size: style.titleFontSize, weight: .medium))
-                .foregroundStyle(item.isFallbackTitle ? Theme.muted : Theme.ink)
+                .foregroundStyle(item.isFallbackTitle ? style.fallbackColor : style.titleColor)
                 .lineLimit(style.lineLimit)
                 .lineSpacing(1)
                 .truncationMode(.tail)
@@ -1110,18 +1251,22 @@ private struct TickerRowContent: View {
     }
 }
 
-/// Subtle two-step vertical indicator showing which live channel (1 or 2) is
-/// currently displayed in the shared sliding ticker.
+/// Two-step vertical indicator distinguishing NTS 1 (top, red) and NTS 2
+/// (bottom, bone) by position and button color without numeric badges.
 private struct TickerPageIndicator: View {
     let activeChannel: LiveTickerChannel
+    var compact: Bool = false
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: compact ? 2 : 3) {
             ForEach(LiveTickerChannel.allCases, id: \.rawValue) { channel in
                 let selected = channel == activeChannel
                 Capsule()
-                    .fill(selected ? Theme.ink.opacity(0.85) : Theme.muted.opacity(0.28))
-                    .frame(width: 2.5, height: selected ? 7.5 : 3.5)
+                    .fill(selected ? channel.cueColor : Theme.muted.opacity(0.28))
+                    .frame(
+                        width: 2.5,
+                        height: selected ? (compact ? 6.5 : 7.5) : (compact ? 3 : 3.5)
+                    )
             }
         }
         .accessibilityHidden(true)
@@ -1160,10 +1305,18 @@ private struct ReadoutDeck: View {
         let block = VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 StatusLED(isOn: snapshot.isOn && station != nil, fault: snapshot.failed, size: 5)
+                if let station, !station.isLive {
+                    let lit = snapshot.mixtapeIsOn && !snapshot.failed
+                    StationIcon(station: station)
+                        .frame(width: 11.5, height: 11.5)
+                        .foregroundStyle(Color.white.opacity(lit ? 1 : Theme.Hardware.silkscreenIdle))
+                        .shadow(color: .white.opacity(lit ? 0.45 : 0), radius: 1.5)
+                }
                 Text(station?.displayName ?? "NTS Radio")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 4)
                 Text(stateLabel)
                     .font(.system(size: 8, weight: .semibold, design: .monospaced))
@@ -1195,7 +1348,7 @@ private struct ReadoutDeck: View {
 
     private var detail: String {
         if snapshot.failed { return "Couldn’t connect — tap to try again." }
-        guard let station else { return "Press 1 or 2, or pick a mixtape on the dial." }
+        guard let station else { return "Pick a live channel or a mixtape on the dial." }
         guard station.isLive else { return station.blurb }
         let info = snapshot.info(for: station)
         var parts: [String] = []
@@ -1214,22 +1367,16 @@ private struct ReadoutDeck: View {
 
 // MARK: - Station icon
 
-/// Live channels draw as a square badge with the number cut out; mixtapes use
-/// the bundled glyph template-tinted by the caller's foreground style.
+/// Mixtapes render their bundled monochrome glyph template-tinted by the
+/// caller's foreground style; live channels draw a minimal color-matched dot
+/// rather than decorative numeric badges.
 struct StationIcon: View {
     let station: Station
 
     var body: some View {
-        if let channel = station.channel {
-            GeometryReader { geometry in
-                Rectangle()
-                    .overlay {
-                        Text(channel)
-                            .font(.system(size: geometry.size.width * 0.78, weight: .bold))
-                            .blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-            }
+        if station.isLive {
+            Circle()
+                .fill(station == .nts1 ? Theme.Hardware.redBowlBottom : Theme.Hardware.boneRim)
         } else if let image = TunerArtwork.image(named: station.assetName) {
             Image(nsImage: image)
                 .resizable()
