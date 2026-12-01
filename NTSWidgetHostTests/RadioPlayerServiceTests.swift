@@ -12,12 +12,14 @@ final class RadioPlayerServiceTests: XCTestCase {
         let engine = MockRadioPlaybackEngine()
         let store = InMemorySharedPlayerStateStore(initialState: .idle())
         let reloader = MockWidgetReloader()
+        let sounds = RecordingSounds()
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
             metadataService: Self.offlineMetadata,
-            initialState: .idle()
+            initialState: .idle(),
+            soundEffects: sounds
         )
 
         // `play` reports Connecting synchronously so the widget gets immediate
@@ -29,6 +31,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(engine.loadedURLs.last, Station.nts1.streamURL)
         XCTAssertEqual(engine.playCallCount, 1)
         XCTAssertEqual(reloader.reloadCallCount, 1)
+        XCTAssertEqual(sounds.events, [.start])
 
         await simulateAndDrain(engine, .playing)
 
@@ -36,6 +39,15 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertTrue(sut.currentState().isPlaying)
         XCTAssertEqual(sut.currentState().statusText, "Playing NTS 1")
         XCTAssertEqual(reloader.reloadCallCount, 2)
+        XCTAssertEqual(sounds.events, [.start, .stop(playLock: true)])
+
+        await simulateAndDrain(engine, .connecting)
+        XCTAssertEqual(sounds.events.last, .start)
+        await simulateAndDrain(engine, .playing)
+        XCTAssertEqual(sounds.events.last, .stop(playLock: true))
+        await simulateAndDrain(engine, .connecting)
+        await simulateAndDrain(engine, .failed("No signal"))
+        XCTAssertEqual(sounds.events.suffix(2), [.start, .stop(playLock: false)])
     }
 
     @MainActor
@@ -68,12 +80,16 @@ final class RadioPlayerServiceTests: XCTestCase {
         let engine = MockRadioPlaybackEngine()
         let store = InMemorySharedPlayerStateStore(initialState: .idle())
         let reloader = MockWidgetReloader()
+        let sounds = RecordingSounds()
+        let sleeper = ManualSleeper()
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
             metadataService: Self.offlineMetadata,
-            initialState: .idle()
+            initialState: .idle(),
+            soundEffects: sounds,
+            marqueeSettleSleep: sleeper.sleep
         )
 
         _ = try await sut.play(station: .nts1)
@@ -83,6 +99,58 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(paused.statusText, "Paused")
         XCTAssertEqual(paused.currentStation, .nts1)
         XCTAssertEqual(engine.pauseCallCount, 1)
+        XCTAssertTrue(paused.deferMarquee)
+        XCTAssertTrue(store.load().deferMarquee)
+        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
+        XCTAssertEqual(reloader.reloadCallCount, 2)
+
+        await simulateAndDrain(engine, .paused)
+        await drain(until: { sleeper.isSleeping })
+        XCTAssertEqual(sleeper.requestedWaits, [1.2])
+        XCTAssertTrue(sut.state.deferMarquee)
+        XCTAssertEqual(sounds.events.last, .stop(playLock: false))
+        XCTAssertEqual(reloader.reloadCallCount, 2)
+
+        sleeper.wake()
+        await drain(until: { !sut.state.deferMarquee })
+        XCTAssertFalse(store.load().deferMarquee)
+        XCTAssertFalse(sut.state.isPlaying)
+        XCTAssertEqual(reloader.reloadCallCount, 3)
+    }
+
+    @MainActor
+    func testTappingActiveStationDefersMarqueeUntilSupersededByPlay() async throws {
+        let engine = MockRadioPlaybackEngine()
+        let reloader = MockWidgetReloader()
+        let sounds = RecordingSounds()
+        let sleeper = ManualSleeper()
+        let sut = RadioPlayerService(
+            engine: engine,
+            stateStore: InMemorySharedPlayerStateStore(),
+            widgetReloader: reloader,
+            metadataService: Self.offlineMetadata,
+            initialState: .idle(),
+            soundEffects: sounds,
+            marqueeSettleDelay: 0.5,
+            marqueeSettleSleep: sleeper.sleep
+        )
+
+        _ = try await sut.play(station: .nts1)
+        engine.simulateEngineState(.playing)
+        let paused = try await sut.play(station: .nts1)
+        XCTAssertTrue(paused.deferMarquee)
+        await drain(until: { sleeper.isSleeping })
+        XCTAssertEqual(sleeper.requestedWaits, [0.5])
+        // Queued confirmation for the station that was stopped must never lock.
+        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
+
+        let connecting = try await sut.play(station: .islandTime)
+        XCTAssertFalse(connecting.deferMarquee)
+        XCTAssertEqual(connecting.dialedMixtape, .islandTime)
+        await drain(until: { sleeper.cancelledCount == 1 })
+        XCTAssertEqual(sleeper.cancelledCount, 1)
+        XCTAssertEqual(reloader.reloadCallCount, 3)
+        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false), .start])
     }
 
     @MainActor
@@ -141,17 +209,40 @@ final class RadioPlayerServiceTests: XCTestCase {
     }
 
     @MainActor
-    func testFailureTransitionsToErrorIdleState() async throws {
+    func testLaunchClearsPersistedMarqueeDeferralAndReloads() {
+        var persisted = SharedPlayerState.idle()
+        persisted.deferMarquee = true
         let engine = MockRadioPlaybackEngine()
-        engine.loadError = DummyPlaybackError.streamUnavailable
-        let store = InMemorySharedPlayerStateStore(initialState: .idle())
+        let store = InMemorySharedPlayerStateStore(initialState: persisted)
         let reloader = MockWidgetReloader()
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
+            metadataService: Self.offlineMetadata
+        )
+
+        XCTAssertFalse(sut.state.deferMarquee)
+        XCTAssertFalse(store.load().deferMarquee)
+        XCTAssertEqual(reloader.reloadCallCount, 1)
+        XCTAssertEqual(engine.playCallCount, 0)
+        XCTAssertEqual(engine.pauseCallCount, 0)
+    }
+
+    @MainActor
+    func testFailureTransitionsToErrorIdleState() async throws {
+        let engine = MockRadioPlaybackEngine()
+        engine.loadError = DummyPlaybackError.streamUnavailable
+        let store = InMemorySharedPlayerStateStore(initialState: .idle())
+        let reloader = MockWidgetReloader()
+        let sounds = RecordingSounds()
+        let sut = RadioPlayerService(
+            engine: engine,
+            stateStore: store,
+            widgetReloader: reloader,
             metadataService: Self.offlineMetadata,
-            initialState: .idle()
+            initialState: .idle(),
+            soundEffects: sounds
         )
 
         let failed = try await sut.play(station: .nts1)
@@ -164,6 +255,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(failed.currentStation, .nts1)
         // Connecting, then Unavailable — both are meaningful transitions.
         XCTAssertEqual(reloader.reloadCallCount, 2)
+        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
     }
 
     @MainActor

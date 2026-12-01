@@ -128,7 +128,7 @@ The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1
 - `09-medium-mixtape-connecting.png` shows a mixtape connecting.
 - `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
 
-It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing titles, the WidgetKit timeline schedules 30 marquee entries at 2 s intervals, then a resting entry at the beginning of both titles at 60 s. The preview frames show geometry and the seamless wrap. Real desktop frame pacing and reload acceptance require an installed-widget check.
+It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing titles, the WidgetKit timeline schedules 17 entries at 2 s intervals, ending on a whole cycle at 32 s. Connecting and the brief pause-settle window each use one entry. The preview frames show geometry and the seamless wrap. Real desktop frame pacing and reload acceptance require an installed-widget check.
 
 Proof standards:
 

@@ -21,6 +21,7 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     var dialedMixtape: Station = .poolside
     /// Host player volume, 0...1. Owned by the host; the widget only displays it.
     var volume: Double = SharedPlayerState.defaultVolume
+    var deferMarquee: Bool = false
 
     static let defaultVolume = 1.0
 
@@ -118,8 +119,7 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
 }
 
 // Decoding lives in an extension so the memberwise initializer survives.
-// Fields added after 1.0 (`dialedMixtape`, `volume`) are optional on disk so a
-// state file written by an older build still loads instead of falling back to idle.
+// Fields added after 1.0 are optional on disk so older state files still load.
 extension SharedPlayerState {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -143,6 +143,7 @@ extension SharedPlayerState {
         volume = SharedPlayerState.clampedVolume(
             try c.decodeIfPresent(Double.self, forKey: .volume) ?? SharedPlayerState.defaultVolume
         )
+        deferMarquee = try c.decodeIfPresent(Bool.self, forKey: .deferMarquee) ?? false
     }
 }
 

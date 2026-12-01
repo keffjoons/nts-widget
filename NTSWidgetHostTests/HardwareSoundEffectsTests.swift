@@ -3,16 +3,16 @@ import XCTest
 @testable import NTSWidgetHost
 
 final class HardwareSoundEffectsTests: XCTestCase {
-    func testAllSixHostResourcesLoadAsAudioPlayers() throws {
-        XCTAssertEqual(HardwareSoundCue.allCases.count, 6)
+    func testAllSevenHostResourcesLoadAsAudioPlayers() throws {
+        XCTAssertEqual(HardwareSoundCue.allCases.count, 7)
         for cue in HardwareSoundCue.allCases {
             let url = try XCTUnwrap(
                 Bundle.main.url(forResource: cue.rawValue, withExtension: "caf", subdirectory: "SFX"),
                 cue.rawValue
             )
             let player = try AVAudioPlayer(contentsOf: url)
-            XCTAssertGreaterThan(player.duration, 0.04, cue.rawValue)
-            XCTAssertLessThan(player.duration, 0.6, cue.rawValue)
+            let duration = cue == .tunerLoop ? 2.2...2.6 : 0.04...0.6
+            XCTAssertTrue(duration.contains(player.duration), cue.rawValue)
         }
     }
 
@@ -22,27 +22,38 @@ final class HardwareSoundEffectsTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var voices: [String: [RecordingVoice]] = [:]
-        let player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false) { url in
+        let player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false, makeVoice: { url in
             let voice = RecordingVoice()
             voices[url.deletingPathExtension().lastPathComponent, default: []].append(voice)
             return voice
-        }
+        })
 
         XCTAssertTrue(player.isEnabled)
         for cue in HardwareSoundCue.allCases {
             let pool = try XCTUnwrap(voices[cue.rawValue])
-            XCTAssertEqual(pool.count, 2)
+            XCTAssertEqual(pool.count, cue == .tunerLoop ? 1 : 2)
             for voice in pool {
                 XCTAssertEqual(voice.prepareCalls, 1)
-                XCTAssertEqual(voice.volume, cue == .tunerLock ? 0.26 : 0.50)
+                XCTAssertEqual(voice.numberOfLoops, cue == .tunerLoop ? -1 : 0)
+                switch cue {
+                case .tunerLoop: XCTAssertEqual(voice.volume, 0)
+                case .tunerLock: XCTAssertEqual(voice.volume, 0.26)
+                default: XCTAssertEqual(voice.volume, 0.50)
+                }
             }
         }
 
         let channelVoices = try XCTUnwrap(voices[HardwareSoundCue.channelPress.rawValue])
+        let tuningVoice = try XCTUnwrap(voices[HardwareSoundCue.tunerLoop.rawValue]?.first)
+        let lockVoices = try XCTUnwrap(voices[HardwareSoundCue.tunerLock.rawValue])
         defaults.set(false, forKey: AppConstants.sfxEnabledKey)
         player.play(.channelPress)
+        player.startTuningLoop()
+        player.stopTuningLoop(playLock: true)
         XCTAssertFalse(player.isEnabled)
         XCTAssertEqual(channelVoices.map(\.playedAtTimes), [[], []])
+        XCTAssertTrue(tuningVoice.playedAtTimes.isEmpty)
+        XCTAssertEqual(lockVoices.map(\.playedAtTimes), [[], []])
 
         defaults.set(true, forKey: AppConstants.sfxEnabledKey)
         player.play(.channelPress)
@@ -55,101 +66,182 @@ final class HardwareSoundEffectsTests: XCTestCase {
     func testHostedXCTestSuppressesVoicePreparationAndPlayback() async {
         XCTAssertNotNil(ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"])
         var createdVoiceCount = 0
-        let player = HardwareSoundEffects { _ in
+        let player = HardwareSoundEffects(makeVoice: { _ in
             createdVoiceCount += 1
             return RecordingVoice()
-        }
+        })
 
         player.play(.tunerLock)
+        player.startTuningLoop()
+        player.stopTuningLoop(playLock: true)
 
         XCTAssertEqual(createdVoiceCount, 0)
+    }
+
+    @MainActor
+    func testLockPlaysAtFadeOutAndLoopStopsAfterFade() async throws {
+        let (player, loop, lock, sleeper) = try makeTuningPlayer()
+        defer { sleeper.finish() }
+
+        player.startTuningLoop()
+        await sleeper.drain(until: { sleeper.waits.count == 1 })
+        XCTAssertEqual(sleeper.waits, [15])
+        XCTAssertEqual(loop.playedAtTimes, [0])
+        XCTAssertEqual(loop.playedAtVolumes, [0])
+        XCTAssertEqual(loop.fades, [.init(volume: 0.28, duration: 0.06)])
+
+        player.stopTuningLoop(playLock: true)
+        XCTAssertEqual(lock.playedAtTimes, [0])
+        XCTAssertEqual(loop.fades.last, .init(volume: 0, duration: 0.14))
+        XCTAssertTrue(loop.isPlaying)
+        await sleeper.drain(until: { sleeper.waits.count == 2 })
+        XCTAssertEqual(sleeper.waits, [15, 0.14])
+        sleeper.wake(1)
+        await sleeper.drain(until: { !loop.isPlaying })
+        XCTAssertEqual(loop.stopCalls, 1)
+    }
+
+    @MainActor
+    func testRapidTuningKeepsItsPlaceAndResetsWatchdogAndPendingStop() async throws {
+        let (player, loop, lock, sleeper) = try makeTuningPlayer()
+        defer { sleeper.finish() }
+
+        player.startTuningLoop()
+        await sleeper.drain(until: { sleeper.waits.count == 1 })
+        player.stopTuningLoop(playLock: false)
+        await sleeper.drain(until: { sleeper.waits.count == 2 })
+        XCTAssertEqual(sleeper.waits, [15, 0.08])
+        XCTAssertEqual(loop.fades.last, .init(volume: 0, duration: 0.08))
+        XCTAssertTrue(loop.isPlaying)
+
+        loop.currentTime = 0.7
+        player.startTuningLoop()
+        await sleeper.drain(until: { sleeper.waits.count == 3 })
+        player.startTuningLoop()
+        await sleeper.drain(until: { sleeper.waits.count == 4 })
+        XCTAssertEqual(loop.playedAtTimes, [0])
+        XCTAssertEqual(loop.currentTime, 0.7)
+        XCTAssertEqual(loop.fades.suffix(2), ArraySlice(repeating: .init(volume: 0.28, duration: 0.04), count: 2))
+
+        sleeper.wake(0)
+        sleeper.wake(1)
+        sleeper.wake(2)
+        await sleeper.drain(until: { sleeper.wokenCount == 3 })
+        XCTAssertEqual(loop.stopCalls, 0)
+        XCTAssertEqual(sleeper.waits, [15, 0.08, 15, 15])
+
+        sleeper.wake(3)
+        await sleeper.drain(until: { sleeper.waits.count == 5 })
+        XCTAssertEqual(sleeper.waits, [15, 0.08, 15, 15, 0.08])
+        XCTAssertEqual(loop.fades.last, .init(volume: 0, duration: 0.08))
+        XCTAssertTrue(loop.isPlaying)
+        sleeper.wake(4)
+        await sleeper.drain(until: { !loop.isPlaying })
+        XCTAssertEqual(loop.stopCalls, 1)
+        XCTAssertTrue(lock.playedAtTimes.isEmpty)
+    }
+
+    @MainActor
+    private func makeTuningPlayer() throws -> (HardwareSoundEffects, RecordingVoice, RecordingVoice, SoundSleeper) {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "HardwareSoundEffectsTests.\(UUID())"))
+        let loop = RecordingVoice()
+        let lock = RecordingVoice()
+        let sleeper = SoundSleeper()
+        let player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false, sleep: sleeper.sleep) { url in
+            switch url.lastPathComponent {
+            case "tuner_loop.caf": return loop
+            case "tuner_lock.caf": return lock
+            default: return RecordingVoice()
+            }
+        }
+        return (player, loop, lock, sleeper)
     }
 }
 
 @MainActor
 final class WidgetActionSoundEffectsTests: XCTestCase {
     func testEveryWidgetActionPlaysItsMechanicalCueBeforePlayback() async {
-        let cases: [(String, WidgetAction, Station?, Bool, HardwareSoundCue, Bool)] = [
-            ("live start", .play(.nts1), nil, false, .channelPress, true),
-            ("live stop", .play(.nts1), .nts1, true, .channelPress, false),
-            ("live switch", .play(.nts2), .nts1, true, .channelPress, true),
-            ("live resume", .play(.nts2), .nts2, false, .channelPress, true),
-            ("mixtape start", .play(.poolside), nil, false, .dialDetent, true),
-            ("mixtape stop", .play(.poolside), .poolside, true, .dialDetent, false),
-            ("toggle play", .toggle, .nts1, false, .capPlay, false),
-            ("toggle pause", .toggle, .nts1, true, .capPause, false),
-            ("AirPlay", .airplay, nil, false, .airplayClick, false),
-            ("volume up", .adjustVolume(.up), nil, false, .dialDetent, false),
-            ("volume down", .adjustVolume(.down), nil, false, .dialDetent, false),
+        let cases: [(String, WidgetAction, Station?, Bool, HardwareSoundCue, RecordingSounds.Event?)] = [
+            ("live start", .play(.nts1), nil, false, .channelPress, .start),
+            ("live stop", .play(.nts1), .nts1, true, .channelPress, .stop(playLock: false)),
+            ("live switch", .play(.nts2), .nts1, true, .channelPress, .start),
+            ("live resume", .play(.nts2), .nts2, false, .channelPress, .start),
+            ("mixtape start", .play(.poolside), nil, false, .dialDetent, .start),
+            ("mixtape stop", .play(.poolside), .poolside, true, .dialDetent, .stop(playLock: false)),
+            ("toggle play", .toggle, .nts1, false, .capPlay, .start),
+            ("toggle pause", .toggle, .nts1, true, .capPause, .stop(playLock: false)),
+            ("AirPlay", .airplay, nil, false, .airplayClick, nil),
+            ("volume up", .adjustVolume(.up), nil, false, .dialDetent, nil),
+            ("volume down", .adjustVolume(.down), nil, false, .dialDetent, nil),
         ]
 
-        for (name, action, station, isPlaying, click, expectsLock) in cases {
+        for (name, action, station, isPlaying, click, tuning) in cases {
             var state = SharedPlayerState.idle()
             state.currentStation = station
             state.isPlaying = isPlaying
             let controller = MockPlaybackController(initialState: state)
             let sounds = RecordingSounds()
-            var scheduled: [DispatchWorkItem] = []
             var airPlayCalls = 0
             let handler = WidgetActionURLHandler(
                 controller: { controller },
                 presentAirPlay: { airPlayCalls += 1 },
                 soundEffects: sounds,
-                currentState: { controller.currentState() },
-                scheduleTunerLock: { scheduled.append($0) }
+                currentState: { controller.currentState() }
             )
 
             let playback = handler.perform(action)
-            XCTAssertEqual(sounds.cues, [click], name)
-            XCTAssertEqual(scheduled.count, expectsLock ? 1 : 0, name)
+            let expected = [.play(click)] + [tuning].compactMap { $0 }
+            XCTAssertEqual(sounds.events, expected, name)
             XCTAssertTrue(controller.playedStations.isEmpty, name)
             XCTAssertEqual(controller.toggleCallCount, 0, name)
             XCTAssertTrue(controller.volumeDeltas.isEmpty, name)
             XCTAssertEqual(airPlayCalls, 0, name)
 
             await playback.value
-            for work in scheduled { work.perform() }
-            XCTAssertEqual(sounds.cues, expectsLock ? [click, .tunerLock] : [click], name)
+            XCTAssertEqual(sounds.events, expected, name)
         }
-    }
-
-    func testRapidSwitchAndPauseCancelStaleTunerLocks() async {
-        let controller = MockPlaybackController()
-        let sounds = RecordingSounds()
-        var scheduled: [DispatchWorkItem] = []
-        let handler = WidgetActionURLHandler(
-            controller: { controller },
-            soundEffects: sounds,
-            currentState: { controller.currentState() },
-            scheduleTunerLock: { scheduled.append($0) }
-        )
-
-        await handler.perform(.play(.nts1)).value
-        await handler.perform(.play(.poolside)).value
-        XCTAssertEqual(scheduled.map(\.isCancelled), [true, false])
-
-        await handler.perform(.toggle).value
-        XCTAssertEqual(scheduled.map(\.isCancelled), [true, true])
-        for work in scheduled { work.perform() }
-        XCTAssertEqual(sounds.cues, [.channelPress, .dialDetent, .capPause])
     }
 }
 
 @MainActor
-private final class RecordingSounds: SoundEffectPlaying {
-    private(set) var cues: [HardwareSoundCue] = []
+final class RecordingSounds: SoundEffectPlaying {
+    enum Event: Equatable {
+        case play(HardwareSoundCue)
+        case start
+        case stop(playLock: Bool)
+    }
+
+    private(set) var events: [Event] = []
 
     func play(_ cue: HardwareSoundCue) {
-        cues.append(cue)
+        events.append(.play(cue))
+    }
+
+    func startTuningLoop() {
+        events.append(.start)
+    }
+
+    func stopTuningLoop(playLock: Bool) {
+        events.append(.stop(playLock: playLock))
     }
 }
 
 @MainActor
 private final class RecordingVoice: SoundEffectVoice {
+    struct Fade: Equatable {
+        let volume: Float
+        let duration: TimeInterval
+    }
+
     var currentTime: TimeInterval = 1
     var volume: Float = 1
+    var numberOfLoops = 0
+    private(set) var isPlaying = false
     private(set) var prepareCalls = 0
     private(set) var playedAtTimes: [TimeInterval] = []
+    private(set) var playedAtVolumes: [Float] = []
+    private(set) var fades: [Fade] = []
+    private(set) var stopCalls = 0
 
     func prepareToPlay() -> Bool {
         prepareCalls += 1
@@ -158,7 +250,54 @@ private final class RecordingVoice: SoundEffectVoice {
 
     func play() -> Bool {
         playedAtTimes.append(currentTime)
-        currentTime = 1
+        playedAtVolumes.append(volume)
+        isPlaying = true
         return true
+    }
+
+    func stop() {
+        stopCalls += 1
+        isPlaying = false
+    }
+
+    func setVolume(_ volume: Float, fadeDuration duration: TimeInterval) {
+        self.volume = volume
+        fades.append(.init(volume: volume, duration: duration))
+    }
+}
+
+@MainActor
+private final class SoundSleeper {
+    private(set) var waits: [TimeInterval] = []
+    private(set) var wokenCount = 0
+    private var pending: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var finished = false
+
+    // Ignore cancellation until woken to verify that a stale timer cannot
+    // stop the new loop, even when its sleep has already returned.
+    func sleep(_ duration: TimeInterval) async {
+        guard !finished else { return }
+        let index = waits.count
+        waits.append(duration)
+        await withCheckedContinuation { pending[index] = $0 }
+        wokenCount += 1
+    }
+
+    func wake(_ index: Int) {
+        pending.removeValue(forKey: index)?.resume()
+    }
+
+    func finish() {
+        finished = true
+        for continuation in pending.values {
+            continuation.resume()
+        }
+        pending.removeAll()
+    }
+
+    func drain(until condition: () -> Bool) async {
+        for _ in 0..<1_000 where !condition() {
+            await Task.yield()
+        }
     }
 }

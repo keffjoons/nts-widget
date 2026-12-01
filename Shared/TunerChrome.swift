@@ -472,8 +472,7 @@ struct ChannelModuleLayout {
 /// The recessed readout box and its two lanes, shared by the views, the
 /// timeline provider (to decide whether any title has to slide), and tests.
 struct ReadoutLayout: Equatable {
-    static let cueWidth: CGFloat = 2.5
-    static let cueSpacing: CGFloat = 7
+    static let cueSpacing: CGFloat = 6.5
     static let dividerHeight: CGFloat = 0.5
 
     let family: WidgetFamily
@@ -498,7 +497,7 @@ struct ReadoutLayout: Equatable {
     }
 
     var rowInset: CGFloat { 12 }
-    var cueVerticalInset: CGFloat { family == .systemLarge ? 8 : 7 }
+    var cueDiameter: CGFloat { family == .systemLarge ? 6.5 : 5.5 }
     var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
     var titleFontSize: CGFloat { family == .systemLarge ? 11 : 9.5 }
     var detailFontSize: CGFloat { 9 }
@@ -507,7 +506,7 @@ struct ReadoutLayout: Equatable {
 
     /// Visible width a title gets before it has to slide.
     var laneWidth: CGFloat {
-        max(0, boxFrame.width - 2 * rowInset - Self.cueWidth - Self.cueSpacing)
+        max(0, boxFrame.width - 2 * rowInset - cueDiameter - Self.cueSpacing)
     }
 
     /// CoreText advance width of `title` in the lane font, rounded up to a
@@ -521,10 +520,11 @@ struct ReadoutLayout: Equatable {
     func overflows(_ title: String) -> Bool { titleWidth(title) > laneWidth }
 }
 
-/// Where the marquee is. Timeline entries advance `step`; the resting entry
-/// and offscreen renders pin `progress` (0...1 of one loop).
+/// Timeline entries advance `step` within one burst. Offscreen renders can
+/// pin `progress` (0...1 of one loop).
 struct MarqueePosition: Equatable, Sendable {
     var step: Int = 0
+    var burstID: Int = 0
     var progress: Double? = nil
     var reduceMotion: Bool? = nil
 }
@@ -533,21 +533,18 @@ struct MarqueePosition: Equatable, Sendable {
 /// the title in slots one `cycleLength` wide, so sliding left by exactly one
 /// cycle draws the same pixels as not sliding at all.
 enum LiveMarquee {
-    /// Space between the end of one copy and the start of the next. At least
-    /// `stepDistance`, so a loop's wrap step never exposes the track's end.
+    /// Space between the end of one copy and the start of the next.
     static let gap: CGFloat = 28
     /// Seconds between timeline entries and the per-step linear animation
     /// (WidgetKit caps widget animations at 2 s).
     static let stepInterval: TimeInterval = 2
-    /// Points slid per step: 12 pt/s.
+    /// Target points per step, adjusted to end the burst on a whole cycle.
     static let stepDistance: CGFloat = 24
-    static let trackCopies = 3
 
     enum Presentation: Equatable {
         /// Fits, or Reduce Motion is on: drawn once, still, tail-truncated.
         case stationary
-        /// Slid left by `offset` (0..<cycleLength) within loop number `loop`.
-        case scrolling(offset: CGFloat, loop: Int, cycleLength: CGFloat)
+        case scrolling(offset: CGFloat, copies: Int, cycleLength: CGFloat)
     }
 
     static func presentation(
@@ -556,14 +553,25 @@ enum LiveMarquee {
         position: MarqueePosition,
         reduceMotion: Bool
     ) -> Presentation {
-        guard !reduceMotion, layout.overflows(title) else { return .stationary }
-        let cycle = layout.titleWidth(title) + gap
+        guard !reduceMotion else { return .stationary }
+        let titleWidth = layout.titleWidth(title)
+        guard titleWidth > layout.laneWidth else { return .stationary }
+
+        let cycle = titleWidth + gap
+        let visibleCopies = max(1, Int(ceil(layout.laneWidth / cycle)))
         if let progress = position.progress {
-            return .scrolling(offset: CGFloat(min(1, max(0, progress))) * cycle, loop: 0, cycleLength: cycle)
+            return .scrolling(
+                offset: CGFloat(min(1, max(0, progress))) * cycle,
+                copies: 1 + visibleCopies,
+                cycleLength: cycle
+            )
         }
-        let travelled = CGFloat(max(0, position.step)) * stepDistance
-        let loop = (travelled / cycle).rounded(.down)
-        return .scrolling(offset: travelled - loop * cycle, loop: Int(loop), cycleLength: cycle)
+
+        let maxStep = LiveMarqueeSchedule.maxScrollingSteps
+        let loops = max(1, Int((CGFloat(maxStep) * stepDistance / cycle).rounded()))
+        let totalTravel = CGFloat(loops) * cycle
+        let fraction = CGFloat(min(maxStep, max(0, position.step))) / CGFloat(maxStep)
+        return .scrolling(offset: fraction * totalTravel, copies: loops + visibleCopies, cycleLength: cycle)
     }
 }
 
@@ -572,7 +580,7 @@ enum LiveMarquee {
 /// WidgetKit grants a reload.
 struct LiveMarqueeSchedule {
     static let refreshWindow: TimeInterval = 15 * 60
-    static let maxScrollingSteps = 30
+    static let maxScrollingSteps = 16
 
     struct Step: Equatable, Sendable {
         let date: Date
@@ -583,25 +591,32 @@ struct LiveMarqueeSchedule {
     let nextRefresh: Date
 
     static func needsMotion(state: SharedPlayerState, widgetSize: CGSize, family: WidgetFamily) -> Bool {
-        let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
         let snapshot = TunerSnapshot.from(state)
+        guard !snapshot.isConnecting, !state.deferMarquee else { return false }
+        let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
         return LiveLane.allCases.contains { layout.overflows(snapshot.laneItem(for: $0).title) }
     }
 
     init(startingAt start: Date, needsMotion: Bool) {
+        // WidgetKit can request multiple timelines in the same clock tick.
+        let burstID = Int.random(in: 1...Int.max)
         guard needsMotion else {
-            steps = [Step(date: start, position: MarqueePosition())]
+            steps = [Step(date: start, position: MarqueePosition(burstID: burstID))]
             nextRefresh = start.addingTimeInterval(Self.refreshWindow)
             return
         }
 
         let interval = LiveMarquee.stepInterval
         let end = start.addingTimeInterval(Double(Self.maxScrollingSteps) * interval)
-        let scrolling = (0..<Self.maxScrollingSteps).map { step in
-            Step(date: start.addingTimeInterval(Double(step) * interval), position: MarqueePosition(step: step))
+        steps = (0...Self.maxScrollingSteps).map { step in
+            Step(
+                date: start.addingTimeInterval(Double(step) * interval),
+                position: MarqueePosition(step: step, burstID: burstID)
+            )
         }
-        steps = scrolling + [Step(date: end, position: MarqueePosition(progress: 0))]
-        nextRefresh = end
+        // Give the last step time to reach its full-cycle endpoint before a
+        // scheduled reload replaces the track.
+        nextRefresh = end.addingTimeInterval(interval)
     }
 }
 
@@ -821,6 +836,8 @@ private struct StatusLED: View {
                     .shadow(color: lit.opacity(0.45), radius: size * 1.4)
             }
         }
+        .animation(.easeOut(duration: 0.16), value: isOn)
+        .animation(.easeOut(duration: 0.16), value: fault)
         .accessibilityHidden(true)
     }
 }
@@ -951,6 +968,8 @@ private struct MixtapeKey: View {
                 .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(Color.white.opacity(isDialed ? 1 : Theme.Hardware.silkscreenIdle))
                 .shadow(color: .white.opacity(glows ? 0.75 : 0), radius: glows ? 3 : 0)
+                .animation(.easeOut(duration: 0.16), value: isDialed)
+                .animation(.easeOut(duration: 0.16), value: glows)
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
         }
@@ -1023,6 +1042,7 @@ private struct JogWheel: View {
                 .frame(width: pointer, height: pointer * 0.87)
                 .offset(y: -(radius - knurl - pointer * 0.9))
                 .rotationEffect(.degrees(Double(snapshot.dialPosition) * 22.5))
+                .animation(.snappy(duration: 0.22, extraBounce: 0.06), value: snapshot.dialPosition)
                 .accessibilityHidden(true)
 
             ActionLink(actions: actions, destination: actions.toggle) {
@@ -1166,9 +1186,9 @@ private struct LiveLaneRow: View {
 
         ActionLink(actions: actions, destination: actions.play(item.station)) {
             HStack(spacing: ReadoutLayout.cueSpacing) {
-                Capsule()
+                Circle()
                     .fill(cue)
-                    .frame(width: ReadoutLayout.cueWidth, height: max(0, layout.rowHeight - 2 * layout.cueVerticalInset))
+                    .frame(width: layout.cueDiameter, height: layout.cueDiameter)
                     .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
 
                 VStack(alignment: .leading, spacing: 2.5) {
@@ -1185,13 +1205,6 @@ private struct LiveLaneRow: View {
             }
             .padding(.horizontal, layout.rowInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(
-                    colors: [cue.opacity(item.isActive ? 0.2 : 0.1), cue.opacity(0.015)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
             .contentShape(Rectangle())
         }
         .accessibilityLabel("\(item.station.displayName), \(item.title)")
@@ -1200,9 +1213,8 @@ private struct LiveLaneRow: View {
 }
 
 /// A lane's show title: still when it fits, otherwise a clipped track that
-/// slides right to left one timeline step at a time. On a loop's wrap step
-/// the track swaps identity and both copies slide by the same step distance,
-/// so the hand-off draws identical pixels and the loop reads as seamless.
+/// slides right to left one timeline step at a time. The burst ends on a full
+/// cycle, and a new track replaces it at the same position without a transition.
 private struct MarqueeTitle: View {
     let item: LiveLaneItem
     let layout: ReadoutLayout
@@ -1218,9 +1230,9 @@ private struct MarqueeTitle: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .truncationMode(.tail)
-        case let .scrolling(offset, loop, cycleLength):
+        case let .scrolling(offset, copies, cycleLength):
             HStack(spacing: 0) {
-                ForEach(0..<LiveMarquee.trackCopies, id: \.self) { _ in
+                ForEach(0..<copies, id: \.self) { _ in
                     Text(item.title)
                         .font(layout.titleFont)
                         .foregroundStyle(color)
@@ -1231,11 +1243,8 @@ private struct MarqueeTitle: View {
             }
             .fixedSize()
             .offset(x: -offset)
-            .id(loop)
-            .transition(.asymmetric(
-                insertion: .offset(x: LiveMarquee.stepDistance),
-                removal: .offset(x: -LiveMarquee.stepDistance)
-            ))
+            .id(position.burstID)
+            .transition(.identity)
             .frame(width: layout.laneWidth, alignment: .leading)
             .clipped()
             .mask(edgeFade)

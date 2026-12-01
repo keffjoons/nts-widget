@@ -235,6 +235,8 @@ final class FaceplateLayoutTests: XCTestCase {
         let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
         XCTAssertGreaterThanOrEqual(mediumReadout.rowHeight, 24)
         XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
+        XCTAssertEqual(mediumReadout.cueDiameter, 5.5)
+        XCTAssertEqual(largeReadout.cueDiameter, 6.5)
         XCTAssertGreaterThan(mediumReadout.laneWidth, 100)
         XCTAssertGreaterThan(largeReadout.laneWidth, 260)
         XCTAssertEqual(
@@ -443,42 +445,14 @@ final class LiveReadoutTests: XCTestCase {
         }
     }
 
-    func testTruncatedTitleLoopsRightToLeft() {
-        let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        let cycle = medium.titleWidth(longTitle) + LiveMarquee.gap
-        var previousOffset: CGFloat = -1
-        var previousLoop = 0
-        var wrapped = false
-        let stepsPerLoop = Int((cycle / LiveMarquee.stepDistance).rounded(.up))
-        for step in 0...(stepsPerLoop * 2) {
-            let presentation = LiveMarquee.presentation(title: longTitle, layout: medium, position: MarqueePosition(step: step), reduceMotion: false)
-            guard case let .scrolling(offset, loop, cycleLength) = presentation else {
-                return XCTFail("step \(step) should scroll")
-            }
-            XCTAssertEqual(cycleLength, cycle)
-            XCTAssertGreaterThanOrEqual(offset, 0)
-            XCTAssertLessThan(offset, cycleLength)
-            XCTAssertEqual(CGFloat(loop) * cycleLength + offset, CGFloat(step) * LiveMarquee.stepDistance, accuracy: 0.001)
-            if loop == previousLoop {
-                // Growing leftward offset moves the text right to left.
-                XCTAssertGreaterThan(offset, previousOffset, "step \(step)")
-            } else {
-                XCTAssertEqual(loop, previousLoop + 1, "loops advance one at a time")
-                wrapped = true
-            }
-            previousOffset = offset
-            previousLoop = loop
-        }
-        XCTAssertTrue(wrapped, "the marquee must wrap into a new loop")
-        XCTAssertGreaterThanOrEqual(LiveMarquee.gap, LiveMarquee.stepDistance, "a wrap step must never expose the track end")
-    }
-
     func testMarqueeProgressScrubCoversExactlyOneLoop() {
         let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
         let cycle = large.titleWidth(longTitle) + LiveMarquee.gap
         func offset(_ progress: Double) -> CGFloat? {
             let presentation = LiveMarquee.presentation(title: longTitle, layout: large, position: MarqueePosition(progress: progress), reduceMotion: false)
-            guard case let .scrolling(offset, _, _) = presentation else { return nil }
+            guard case let .scrolling(offset, copies, cycleLength) = presentation else { return nil }
+            XCTAssertEqual(copies, 2)
+            XCTAssertEqual(cycleLength, cycle)
             return offset
         }
         XCTAssertEqual(offset(0), 0)
@@ -504,8 +478,31 @@ final class LiveReadoutTests: XCTestCase {
         let fits = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Zakia", nts2: nil)
         XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: fits, widgetSize: mediumSize, family: .systemMedium))
         let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: false)
-        XCTAssertEqual(schedule.steps, [LiveMarqueeSchedule.Step(date: start, position: MarqueePosition())])
+        XCTAssertEqual(schedule.steps.count, 1)
+        XCTAssertEqual(schedule.steps.first?.date, start)
+        XCTAssertEqual(schedule.steps.first?.position.step, 0)
         XCTAssertEqual(schedule.nextRefresh, start.addingTimeInterval(15 * 60))
+    }
+
+    func testOverflowingTitlesUseOneEntryDuringInteraction() {
+        let start = Date.now
+        var interacting = state(.nts1, playing: true, status: "Connecting NTS 1", nts1: longTitle, nts2: longTitle)
+        func entryCount() -> Int {
+            let needsMotion = LiveMarqueeSchedule.needsMotion(state: interacting, widgetSize: mediumSize, family: .systemMedium)
+            return LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion).steps.count
+        }
+
+        XCTAssertTrue(TunerSnapshot.from(interacting).isConnecting)
+        XCTAssertEqual(entryCount(), 1)
+        interacting.statusText = "Playing NTS 1"
+        XCTAssertEqual(entryCount(), 17)
+        interacting.isPlaying = false
+        interacting.statusText = "Paused"
+        interacting.deferMarquee = true
+        XCTAssertFalse(TunerSnapshot.from(interacting).isConnecting)
+        XCTAssertEqual(entryCount(), 1)
+        interacting.deferMarquee = false
+        XCTAssertEqual(entryCount(), 17)
     }
 
     func testOverflowingMarqueeRunsABoundedBurstThenRestsAtTheStartOfBothTitles() throws {
@@ -517,26 +514,49 @@ final class LiveReadoutTests: XCTestCase {
             let needsMotion = LiveMarqueeSchedule.needsMotion(state: overflowing, widgetSize: size, family: family)
             XCTAssertTrue(needsMotion)
             let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion)
-            XCTAssertEqual(schedule.steps.count, 31)
-            XCTAssertLessThanOrEqual(schedule.steps.count, 32)
-            for (index, step) in schedule.steps.dropLast().enumerated() {
+            XCTAssertEqual(schedule.steps.count, 17)
+            let burstID = try XCTUnwrap(schedule.steps.first?.position.burstID)
+            let reloaded = LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion)
+            let interrupted = LiveMarqueeSchedule(startingAt: start, needsMotion: false)
+            XCTAssertNotEqual(reloaded.steps.first?.position.burstID, burstID)
+            XCTAssertNotEqual(interrupted.steps.first?.position.burstID, burstID)
+            for (index, step) in schedule.steps.enumerated() {
                 XCTAssertEqual(step.date, start.addingTimeInterval(Double(index) * 2))
-                XCTAssertEqual(step.position, MarqueePosition(step: index))
+                XCTAssertEqual(step.position, MarqueePosition(step: index, burstID: burstID))
             }
 
             let resting = try XCTUnwrap(schedule.steps.last)
-            XCTAssertEqual(resting.date, start.addingTimeInterval(60))
-            XCTAssertEqual(schedule.nextRefresh, resting.date)
-            XCTAssertEqual(resting.position, MarqueePosition(progress: 0))
+            XCTAssertEqual(resting.date, start.addingTimeInterval(32))
+            XCTAssertEqual(schedule.nextRefresh, resting.date.addingTimeInterval(LiveMarquee.stepInterval))
+            XCTAssertEqual(resting.position.step, LiveMarqueeSchedule.maxScrollingSteps)
+            XCTAssertNil(resting.position.progress)
 
             let layout = ReadoutLayout(widgetSize: size, family: family)
             let snapshot = TunerSnapshot.from(overflowing)
-            for lane in LiveLane.allCases {
-                let title = snapshot.laneItem(for: lane).title
-                XCTAssertEqual(
-                    LiveMarquee.presentation(title: title, layout: layout, position: resting.position, reduceMotion: false),
-                    .scrolling(offset: 0, loop: 0, cycleLength: layout.titleWidth(title) + LiveMarquee.gap)
-                )
+            // Exercise both a multi-cycle burst and titles that need a whole
+            // burst to travel just one cycle.
+            let titles = LiveLane.allCases.map { snapshot.laneItem(for: $0).title }
+                + (family == .systemMedium ? ["Soup To Nuts w/ babyschön"] : [])
+            for title in titles {
+                let cycle = layout.titleWidth(title) + LiveMarquee.gap
+                var previousOffset: CGFloat = -1
+                for step in schedule.steps {
+                    let presentation = LiveMarquee.presentation(
+                        title: title, layout: layout, position: step.position, reduceMotion: false
+                    )
+                    guard case let .scrolling(offset, copies, cycleLength) = presentation else {
+                        return XCTFail("expected \(title) to scroll")
+                    }
+                    XCTAssertGreaterThan(offset, previousOffset, "\(title), step \(step.position.step)")
+                    XCTAssertEqual(cycleLength, cycle)
+                    if step.position.step == 0 { XCTAssertEqual(offset, 0) }
+                    if step == resting {
+                        XCTAssertEqual(offset, CGFloat(copies - 1) * cycle)
+                        XCTAssertEqual(offset.truncatingRemainder(dividingBy: cycle), 0)
+                        XCTAssertGreaterThanOrEqual(CGFloat(copies) * cycle - offset, layout.laneWidth)
+                    }
+                    previousOffset = offset
+                }
             }
         }
     }

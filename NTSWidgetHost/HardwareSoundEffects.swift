@@ -8,25 +8,34 @@ enum HardwareSoundCue: String, CaseIterable, Sendable {
     case capPause = "cap_pause"
     case airplayClick = "airplay_click"
     case tunerLock = "tuner_lock"
+    case tunerLoop = "tuner_loop"
 }
 
 @MainActor
 protocol SoundEffectPlaying {
     func play(_ cue: HardwareSoundCue)
+    func startTuningLoop()
+    func stopTuningLoop(playLock: Bool)
 }
 
 struct NoopSoundEffects: SoundEffectPlaying {
     nonisolated init() {}
 
     func play(_ cue: HardwareSoundCue) {}
+    func startTuningLoop() {}
+    func stopTuningLoop(playLock: Bool) {}
 }
 
 @MainActor
 protocol SoundEffectVoice: AnyObject {
     var currentTime: TimeInterval { get set }
     var volume: Float { get set }
+    var numberOfLoops: Int { get set }
+    var isPlaying: Bool { get }
     func prepareToPlay() -> Bool
     func play() -> Bool
+    func stop()
+    func setVolume(_ volume: Float, fadeDuration duration: TimeInterval)
 }
 
 extension AVAudioPlayer: SoundEffectVoice {}
@@ -51,7 +60,12 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "HardwareSoundEffects")
     private let defaults: UserDefaults
     private let suppressPlayback: Bool
+    private let sleep: @MainActor (TimeInterval) async throws -> Void
     private var voicePools: [HardwareSoundCue: VoicePool] = [:]
+    private var tuningVoice: (any SoundEffectVoice)?
+    private let tuningVolume: Float = 0.28
+    nonisolated(unsafe) private var watchdogTask: Task<Void, Never>?
+    nonisolated(unsafe) private var fadeStopTask: Task<Void, Never>?
 
     var isEnabled: Bool {
         defaults.object(forKey: AppConstants.sfxEnabledKey) == nil
@@ -61,10 +75,12 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     init(
         defaults: UserDefaults = .standard,
         suppressPlayback: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+        sleep: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         makeVoice: (URL) throws -> any SoundEffectVoice = { try AVAudioPlayer(contentsOf: $0) }
     ) {
         self.defaults = defaults
         self.suppressPlayback = suppressPlayback
+        self.sleep = sleep
         guard !suppressPlayback else { return }
 
         for cue in HardwareSoundCue.allCases {
@@ -74,10 +90,15 @@ final class HardwareSoundEffects: SoundEffectPlaying {
             }
 
             var voices: [any SoundEffectVoice] = []
-            for _ in 0..<2 {
+            for _ in 0..<(cue == .tunerLoop ? 1 : 2) {
                 do {
                     let voice = try makeVoice(url)
-                    voice.volume = cue == .tunerLock ? 0.26 : 0.50
+                    if cue == .tunerLoop {
+                        voice.numberOfLoops = -1
+                        voice.volume = 0
+                    } else {
+                        voice.volume = cue == .tunerLock ? 0.26 : 0.50
+                    }
                     if !voice.prepareToPlay() {
                         logger.warning("could not prepare cue=\(cue.rawValue, privacy: .public)")
                     }
@@ -86,16 +107,77 @@ final class HardwareSoundEffects: SoundEffectPlaying {
                     logger.error("could not load cue=\(cue.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
-            if !voices.isEmpty {
+            if cue == .tunerLoop {
+                tuningVoice = voices.first
+            } else if !voices.isEmpty {
                 voicePools[cue] = VoicePool(voices: voices)
             }
         }
+    }
+
+    deinit {
+        watchdogTask?.cancel()
+        fadeStopTask?.cancel()
     }
 
     func play(_ cue: HardwareSoundCue) {
         guard !suppressPlayback, isEnabled else { return }
         if voicePools[cue]?.play() == false {
             logger.error("could not play cue=\(cue.rawValue, privacy: .public)")
+        }
+    }
+
+    func startTuningLoop() {
+        guard !suppressPlayback, isEnabled, let tuningVoice else { return }
+        fadeStopTask?.cancel()
+        fadeStopTask = nil
+        watchdogTask?.cancel()
+
+        if tuningVoice.isPlaying {
+            tuningVoice.setVolume(tuningVolume, fadeDuration: 0.04)
+        } else {
+            tuningVoice.currentTime = 0
+            tuningVoice.volume = 0
+            guard tuningVoice.play() else {
+                logger.error("could not play cue=tuner_loop")
+                return
+            }
+            tuningVoice.setVolume(tuningVolume, fadeDuration: 0.06)
+        }
+
+        watchdogTask = Task { [weak self, sleep] in
+            do {
+                try await sleep(15)
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
+            self?.stopTuningLoop(playLock: false)
+        }
+    }
+
+    func stopTuningLoop(playLock: Bool) {
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        fadeStopTask?.cancel()
+        fadeStopTask = nil
+
+        if let tuningVoice, tuningVoice.isPlaying {
+            let duration = playLock ? 0.14 : 0.08
+            tuningVoice.setVolume(0, fadeDuration: duration)
+            fadeStopTask = Task { [weak self, sleep] in
+                do {
+                    try await sleep(duration)
+                    try Task.checkCancellation()
+                } catch {
+                    return
+                }
+                self?.tuningVoice?.stop()
+                self?.fadeStopTask = nil
+            }
+        }
+        if playLock {
+            play(.tunerLock)
         }
     }
 }

@@ -87,9 +87,9 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertFalse(path.contains("/Group Containers/"), path)
     }
 
-    /// A state file written before volume (or the dial) existed must still
+    /// A state file written before volume, the dial, or marquee deferral must still
     /// load rather than failing to decode and resetting the widget to idle.
-    func testLegacyFileWithoutVolumeOrDialDecodesWithDefaults() throws {
+    func testLegacyFileDecodesWithDefaults() throws {
         try writeJSON("""
         {"currentStation":"nts2","isPlaying":false,"statusText":"Paused","updatedAt":0,"nts1NowTitle":"Show One"}
         """)
@@ -101,6 +101,7 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(state.nts1NowTitle, "Show One")
         XCTAssertEqual(state.volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
         XCTAssertEqual(state.dialedMixtape, .poolside)
+        XCTAssertFalse(state.deferMarquee)
     }
 
     func testOutOfRangeVolumeIsClampedOnDecode() throws {
@@ -116,13 +117,16 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 0.0, accuracy: 0.0001)
     }
 
-    func testVolumeRoundTripsThroughAFreshStoreInstance() {
+    func testVolumeAndMarqueeDeferralRoundTripThroughAFreshStoreInstance() {
         var written = SharedPlayerState.idle()
         written.volume = 0.3
+        written.deferMarquee = true
 
         SharedPlayerStateFileStore(fileURL: fileURL).save(written)
 
-        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 0.3, accuracy: 0.0001)
+        let loaded = SharedPlayerStateFileStore(fileURL: fileURL).load()
+        XCTAssertEqual(loaded.volume, 0.3, accuracy: 0.0001)
+        XCTAssertTrue(loaded.deferMarquee)
     }
 
     func testClampedVolume() {

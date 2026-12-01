@@ -1,5 +1,7 @@
 """Regenerate the host's hardware cues with ElevenLabs and macOS audio tools."""
 
+from __future__ import annotations
+
 import argparse
 from array import array
 from dataclasses import dataclass
@@ -34,6 +36,7 @@ class Cue:
     fade_ms: int = 16
     target_rms_dbfs: float = -22.0
     peak_limit_ms: float | None = 22.0
+    loop: bool = False
 
 
 CUES = (
@@ -81,6 +84,13 @@ CUES = (
         "no clicking, voices, music or room ambience.",
         0.7, 0.68, 0.30, fade_ms=20, target_rms_dbfs=-25.0, peak_limit_ms=None,
     ),
+    Cue(
+        "tuner_loop",
+        "Warm vintage analog FM radio dial tuning static bed with a subtle drifting "
+        "frequency sweep between stations. Cozy, smooth lo-fi hi-fi texture at an even "
+        "level, with no voices, music, harsh screeching, or sudden clicks.",
+        3.8, 0.65, 2.4, target_rms_dbfs=-26.0, peak_limit_ms=None, loop=True,
+    ),
 )
 
 
@@ -91,13 +101,11 @@ def api_key() -> str:
 
     dotenv = Path.home() / ".env"
     if dotenv.is_file():
-        contents = dotenv.read_text()
-        for name in ("ELEVENLABS_API_KEY", r"ELEVENLABS[A-Z_]*"):
-            pattern = rf"^[ \t]*(?:export[ \t]+)?{name}[ \t]*[:=][ \t]*(\S+)"
-            for match in re.finditer(pattern, contents, re.MULTILINE):
-                key = match[1].strip("\"'")
-                if key:
-                    return key
+        pattern = r"^[ \t]*(?:export[ \t]+)?ELEVENLABS_API_KEY[ \t]*=[ \t]*(\S+)"
+        for match in re.finditer(pattern, dotenv.read_text(), re.MULTILINE):
+            key = match[1].strip("\"'")
+            if key:
+                return key
     return ""
 
 
@@ -106,6 +114,7 @@ def generate(cue: Cue, key: str) -> bytes:
         "text": cue.prompt,
         "duration_seconds": cue.generation_seconds,
         "prompt_influence": cue.prompt_influence,
+        "loop": cue.loop,
     }).encode()
     connection = HTTPSConnection("api.elevenlabs.io", timeout=90)
     try:
@@ -182,6 +191,25 @@ def trim(cue: Cue, raw: Path) -> array:
     return samples
 
 
+def crossfade_loop(cue: Cue, raw: Path) -> array:
+    source = decode(raw, "-af", "highpass=f=120,lowpass=f=6500")
+    length = round(cue.mastered_seconds * SAMPLE_RATE)
+    overlap = SAMPLE_RATE // 4
+    start = (len(source) - length - overlap) // 2
+    if start < 0:
+        raise ValueError("generated cue is too short for the loop crossfade")
+
+    samples = source[start + overlap:start + length]
+    for index in range(overlap):
+        phase = math.pi / 2 * index / (overlap - 1)
+        tail = source[start + length + index]
+        head = source[start + index]
+        samples.append(tail * math.cos(phase) + head * math.sin(phase))
+    # The loop now ends immediately before its first sample in the source.
+    dc_offset = sum(samples) / length
+    return array("f", (sample - dc_offset for sample in samples))
+
+
 def encode(samples: array, gain_db: float, wav_path: Path, caf_path: Path) -> None:
     gain = 10 ** (gain_db / 20)
     pcm = array("h", (round(sample * gain * 32767) for sample in samples))
@@ -207,18 +235,20 @@ def decode_master(caf_path: Path, scratch: Path) -> array:
 
 
 def master(cue: Cue, raw: Path, scratch: Path) -> dict:
-    samples = trim(cue, raw)
+    samples = crossfade_loop(cue, raw) if cue.loop else trim(cue, raw)
     peak_db, rms_db = levels(samples)
-    gain_db = min(-2.5 - peak_db, cue.target_rms_dbfs - rms_db)
+    peak_target = -6.5 if cue.loop else -2.5
+    peak_limit = -6.0 if cue.loop else -1.5
+    gain_db = min(peak_target - peak_db, cue.target_rms_dbfs - rms_db)
     wav_path = scratch / "master.wav"
     caf_path = scratch / f"{cue.name}.caf"
 
     encode(samples, gain_db, wav_path, caf_path)
     decoded = decode_master(caf_path, scratch)
     peak_db, rms_db = levels(decoded)
-    if peak_db > -1.5:
+    if peak_db > peak_limit:
         # Measure the shipped ADPCM, allowing room for codec overshoot.
-        encode(samples, gain_db - (peak_db + 2.5), wav_path, caf_path)
+        encode(samples, gain_db - (peak_db - peak_target), wav_path, caf_path)
         decoded = decode_master(caf_path, scratch)
         peak_db, rms_db = levels(decoded)
 
@@ -226,7 +256,7 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
     peak_sample = max(range(len(decoded)), key=lambda index: abs(decoded[index]))
     peak_ms = peak_sample * 1000 / SAMPLE_RATE
     duration = len(decoded) / SAMPLE_RATE
-    if (onset_ms >= 10 or peak_db > -1.5 or rms_db < -35
+    if ((not cue.loop and onset_ms >= 10) or peak_db > peak_limit or rms_db < -35
             or abs(duration - cue.mastered_seconds) > 0.002
             or (cue.peak_limit_ms is not None and peak_ms >= cue.peak_limit_ms)):
         raise ValueError(
@@ -236,7 +266,7 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
         )
 
     data = caf_path.read_bytes()
-    return {
+    clip = {
         "file": caf_path.name,
         "prompt": cue.prompt,
         "generation_duration_seconds": cue.generation_seconds,
@@ -249,19 +279,35 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
         "bytes": len(data),
         "sha256": sha256(data).hexdigest(),
     }
+    if cue.loop:
+        seam_delta = abs(decoded[0] - decoded[-1])
+        window = SAMPLE_RATE // 20
+        adjacent_deltas = sorted(
+            abs(neighbor - sample)
+            for side in (decoded[:window], decoded[-window:])
+            for sample, neighbor in zip(side, side[1:])
+        )
+        if seam_delta > adjacent_deltas[round(0.95 * (len(adjacent_deltas) - 1))]:
+            raise ValueError(f"decoded loop seam delta {seam_delta:.6f} exceeds nearby 95th percentile")
+        clip.update(loop=True, crossfade_ms=250, seam_delta=round(seam_delta, 6))
+    return clip
 
 
 def regenerate(key: str, only: str | None) -> int:
     source = "elevenlabs-api"
     manifest = {"source": source, "clips": []}
+    expected = {f"{cue.name}.caf" for cue in CUES}
+    existing = {}
     if only is not None:
+        selected = f"{only}.caf"
         try:
             manifest = json.loads((OUTPUT / "manifest.json").read_text())
-            names = sorted(clip["file"] for clip in manifest["clips"])
-            if manifest["source"] != source or names != sorted(f"{cue.name}.caf" for cue in CUES):
+            existing = {clip["file"]: clip for clip in manifest["clips"]}
+            if (manifest["source"] != source or len(existing) != len(manifest["clips"])
+                    or set(existing) not in (expected, expected - {selected})):
                 raise ValueError("unexpected manifest source or cue list")
         except (OSError, TypeError, KeyError, ValueError):
-            print("--only requires the existing six-cue ElevenLabs manifest.", file=sys.stderr)
+            print("--only requires an ElevenLabs manifest with every other cue.", file=sys.stderr)
             return 1
 
     cues = [cue for cue in CUES if only is None or cue.name == only]
@@ -286,10 +332,8 @@ def regenerate(key: str, only: str | None) -> int:
                 flush=True,
             )
 
-        if only is None:
-            manifest["clips"] = list(clips.values())
-        else:
-            manifest["clips"] = [clips.get(clip["file"], clip) for clip in manifest["clips"]]
+        existing.update(clips)
+        manifest["clips"] = [existing[f"{cue.name}.caf"] for cue in CUES]
         staged_manifest = scratch / "manifest.json"
         staged_manifest.write_text(json.dumps(manifest, indent=2) + "\n")
         OUTPUT.mkdir(exist_ok=True)
