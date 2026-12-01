@@ -1,6 +1,8 @@
-// Desktop widget for NTS Radio, drawn as the Atonemo x NTS radio player
-// faceplate (Shared/TunerChrome.swift). Playback still lives in the host app;
-// controls are ntsradio:// links, see Shared/WidgetAction.swift.
+// Desktop widget for NTS Radio (Shared/TunerChrome.swift). Playback lives in
+// the host app; controls are ntsradio:// links, see Shared/WidgetAction.swift.
+// Both live channels always show in the readout. When a title is wider than
+// its lane, the timeline carries one entry per marquee step across the
+// 15-minute refresh window (no timers or loops); otherwise it has one entry.
 import SwiftUI
 import WidgetKit
 import os
@@ -8,6 +10,7 @@ import os
 struct NTSWidgetEntry: TimelineEntry {
     let date: Date
     let state: SharedPlayerState
+    var marqueeStep: Int = 0
 }
 
 struct NTSWidgetProvider: TimelineProvider {
@@ -24,10 +27,18 @@ struct NTSWidgetProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NTSWidgetEntry>) -> Void) {
         let loaded = stateStore.load()
-        logger.log("getTimeline isPlaying=\(loaded.isPlaying, privacy: .public) station=\(loaded.currentStation?.rawValue ?? "nil", privacy: .public)")
         let now = Date.now
-        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: now) ?? now.addingTimeInterval(15 * 60)
-        completion(Timeline(entries: [NTSWidgetEntry(date: now, state: loaded)], policy: .after(nextRefresh)))
+        let needsMotion = LiveMarqueeSchedule.needsMotion(
+            state: loaded,
+            widgetSize: context.displaySize,
+            family: context.family
+        )
+        let entries = LiveMarqueeSchedule.steps(startingAt: now, needsMotion: needsMotion).map { step in
+            NTSWidgetEntry(date: step.date, state: loaded, marqueeStep: step.step)
+        }
+        logger.log("getTimeline isPlaying=\(loaded.isPlaying, privacy: .public) station=\(loaded.currentStation?.rawValue ?? "nil", privacy: .public) entries=\(entries.count, privacy: .public)")
+        let nextRefresh = now.addingTimeInterval(LiveMarqueeSchedule.refreshWindow)
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
     }
 }
 
@@ -36,8 +47,13 @@ struct NTSWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        TunerWidgetView(snapshot: .from(entry.state), family: family, actions: .widget)
-            .containerBackground(for: .widget) { Theme.ground }
+        TunerWidgetView(
+            snapshot: .from(entry.state),
+            family: family,
+            actions: .widget,
+            marquee: MarqueePosition(step: entry.marqueeStep)
+        )
+        .containerBackground(for: .widget) { Theme.ground }
     }
 }
 

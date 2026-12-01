@@ -1,6 +1,6 @@
 # Widget Tuner layout
 
-The medium and large macOS widgets show NTS 1, NTS 2, and the 16-station mixtape dial on a hardware-style faceplate. The `hardware` layout uses separate channel modules, a mixtape jog wheel, and an AirPlay picker; it has no volume slider. The `ticker` layout simplifies that faceplate and slides the live show titles through a ticker.
+The medium and large macOS widgets show NTS 1, NTS 2, and the 16-station mixtape dial on a hardware-style faceplate. The `hardware` layout uses separate channel modules, a mixtape jog wheel, and an AirPlay picker; it has no volume slider. The `two-lane` layout simplifies that faceplate; its recessed readout always shows NTS 1 (red cue) above NTS 2 (bone cue), never a mixtape name, and loops a title right to left only when it is wider than its lane.
 
 ## Sub-features
 
@@ -8,7 +8,8 @@ The medium and large macOS widgets show NTS 1, NTS 2, and the 16-station mixtape
 - `layout-large-live` fits the full dial and channel readouts inside `systemLarge` (`338x354` pt, `676x708` px at 2x).
 - `layout-mixtape-dial` highlights the active mixtape in both layouts.
 - `layout-hardware-sheet-music-and-pause` covers the large `hardware` widget with Sheet Music active and the medium widget with a mixtape paused.
-- `layout-ticker-states` covers both ticker channels, paused, connecting, idle, long titles, missing metadata, and the longest mixtape name in the `ticker` layout.
+- `layout-two-lane-states` covers both lanes while NTS 1, NTS 2, or a mixtape plays, paused, connecting, idle, failed, short titles, long titles, missing metadata, and Reduce Motion in the `two-lane` layout.
+- `layout-two-lane-marquee` covers the right-to-left marquee scrub frames and looping GIFs.
 
 ## How to get to it (user POV)
 
@@ -23,10 +24,12 @@ Preconditions:
 - `verify-nts-widget.sh doctor` printed `doctor: PASS` and confirmed 16 PNG icons in `NTSWidgetExtension/MixtapeIcons/`.
 - `OUT_DIR` and `SCRATCH_DIR` point to unique paths outside the repository checkout.
 
-- **Render the current layout.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh render --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR"`. Expect exit code `0`. Check the first line of `$OUT_DIR/previews/manifest.txt` for the layout, then six PNGs for `hardware` or 18 for `ticker`. Medium measures `676x296` and large measures `676x708`.
+- **Render the current layout.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh render --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR"`. Expect exit code `0`. Check the first line of `$OUT_DIR/previews/manifest.txt` for the layout, then six PNGs for `hardware` or 16 PNGs plus 12 `motion/` files for `two-lane`. Medium measures `676x296` and large measures `676x708`.
 - **Verify the station catalog.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/StationTests`. Expect all `StationTests` cases to pass.
 - **Inspect the `hardware` previews.** Open every PNG listed in the manifest. Check the active channel indicator, mixtape dial, AirPlay button, rounded rim, and large readout deck. Confirm that `05-large-volume-low.png` highlights the Sheet Music glyph and shows Sheet Music in the readout, and that the paused mixtape indicator is off.
-- **Inspect the `ticker` previews.** Open every PNG listed in the manifest. Confirm that each `*-ticker1.png` and `*-ticker2.png` pair shows a different live channel in the ticker, that long titles and the longest mixtape name stay inside the faceplate, that missing metadata leaves no stray placeholder, and that paused, connecting, and idle captures show distinct transport states.
+- **Inspect the `two-lane` previews.** Open every PNG listed in the manifest. Confirm that every capture shows a red-cued NTS 1 row above a bone-cued NTS 2 row, that no mixtape name appears in the readout, that a missing title reads a muted `Live radio`, that `06-medium-short-titles.png` and `08-medium-reduce-motion.png` show still titles (the latter tail-truncated), and that paused, connecting, idle, and failed captures differ only in LEDs, glow, and the failed row's caption.
+- **Inspect the marquee motion.** Open `motion/*-marquee-rtl-*.png` in order and confirm the overflowing title moves right to left while a title that fits stays put. `render` already fails if the `000` and `100` frames differ. Open both GIFs to watch one seamless loop.
+- **Verify the lanes and marquee logic.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/LiveReadoutTests --only NTSWidgetHostTests/FaceplateLayoutTests`. Expect every case to pass.
 - **Clean scratch files.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh cleanup --scratch-dir "$SCRATCH_DIR" --out-dir "$OUT_DIR"`. Scratch artifacts are removed while all PNGs and `$OUT_DIR/previews/manifest.txt` remain on disk.
 
 ## Gotchas

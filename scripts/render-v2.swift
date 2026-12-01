@@ -5,10 +5,12 @@
 //     Shared/TunerChrome.swift Shared/Theme.swift Shared/Station.swift \
 //     Shared/SharedPlayerState.swift Shared/WidgetAction.swift \
 //     Shared/AppConstants.swift Shared/NTSLiveMetadataService.swift
-//   /tmp/nts-render-v2 <output-dir> NTSWidgetExtension/MixtapeIcons
+//   /tmp/nts-render-v2 <output-dir> NTSWidgetExtension/MixtapeIcons [--motion-dir <dir>]
 import AppKit
 import Foundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 import WidgetKit
 
 @main
@@ -18,82 +20,151 @@ struct PreviewRenderer {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
 
-        let arguments = CommandLine.arguments.dropFirst()
-        guard let outDir = arguments.first else {
-            fputs("usage: render-v2 <output-dir> [mixtape-icons-dir]\n", stderr)
+        let rawArgs = Array(CommandLine.arguments.dropFirst())
+        var positional: [String] = []
+        var motionDir: String?
+        var idx = 0
+        while idx < rawArgs.count {
+            if rawArgs[idx] == "--motion-dir", idx + 1 < rawArgs.count {
+                motionDir = rawArgs[idx + 1]
+                idx += 2
+            } else {
+                positional.append(rawArgs[idx])
+                idx += 1
+            }
+        }
+
+        guard let outDir = positional.first else {
+            fputs("usage: render-v2 <output-dir> [mixtape-icons-dir] [--motion-dir <dir>]\n", stderr)
             exit(1)
         }
-        do {
-            try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-        } catch {
-            fputs("cannot create \(outDir): \(error.localizedDescription)\n", stderr)
-            exit(1)
-        }
-        if arguments.count > 1 {
-            TunerArtwork.directory = URL(fileURLWithPath: arguments[arguments.startIndex + 1], isDirectory: true)
+        makeDirectory(outDir)
+        if positional.count > 1 {
+            TunerArtwork.directory = URL(fileURLWithPath: positional[1], isDirectory: true)
         }
 
         let calendar = Calendar.current
         let until = calendar.date(from: DateComponents(calendar: calendar, hour: 13, minute: 0)) ?? Date()
-        let nts1 = TunerSnapshot.ChannelInfo(
-            title: "Soup To Nuts w/ babyschön",
-            location: "London",
-            end: until,
-            nextTitle: "Ayo Edebiri",
-            nextStart: until
-        )
-        let nts2 = TunerSnapshot.ChannelInfo(
-            title: "Bibio & Dorian Concept",
-            location: nil,
-            end: until,
-            nextTitle: "A spiritual journey w/ OLA...",
-            nextStart: until
-        )
+        func channel(_ title: String?, _ location: String? = "London") -> TunerSnapshot.ChannelInfo {
+            TunerSnapshot.ChannelInfo(title: title, location: location, end: title == nil ? nil : until)
+        }
+        let nts1 = channel("Soup To Nuts w/ babyschön")
+        let nts2 = channel("Bibio & Dorian Concept")
+        let shortNTS1 = channel("Lower Leisure")
+        let shortNTS2 = channel("Zakia")
+        let longNTS1 = channel("GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE", "Belfast")
+        let missing = TunerSnapshot.ChannelInfo()
 
-        func snapshot(_ current: Station, dialed: Station, volume: Double, playing: Bool = true) -> TunerSnapshot {
+        func snapshot(
+            _ current: Station?,
+            dialed: Station = .poolside,
+            playing: Bool = true,
+            connecting: Bool = false,
+            failed: Bool = false,
+            ch1: TunerSnapshot.ChannelInfo = nts1,
+            ch2: TunerSnapshot.ChannelInfo = nts2
+        ) -> TunerSnapshot {
             TunerSnapshot(
                 current: current,
-                isPlaying: playing,
-                isConnecting: false,
-                failed: false,
+                isPlaying: playing && !connecting && !failed,
+                isConnecting: connecting,
+                failed: failed,
                 dialedMixtape: dialed,
-                volume: volume,
-                nts1: nts1,
-                nts2: nts2
+                volume: 1.0,
+                nts1: ch1,
+                nts2: ch2
             )
         }
 
-        let nts1Playing = snapshot(.nts1, dialed: .poolside, volume: 0.8)
-        let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime, volume: 0.8)
-        let volumeLow = snapshot(.sheetMusic, dialed: .sheetMusic, volume: 0.2)
-        let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, volume: 0.8, playing: false)
+        let nts1Playing = snapshot(.nts1)
+        let nts2Playing = snapshot(.nts2)
+        let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime)
+        let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, playing: false)
+        let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, playing: false, connecting: true)
+        let idle = snapshot(nil, playing: false)
+        let shortTitles = snapshot(.fieldRecordings, dialed: .fieldRecordings, ch1: shortNTS1, ch2: shortNTS2)
+        let longAndMissing = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: longNTS1, ch2: missing)
+        let nts1Failed = snapshot(.nts1, playing: false, failed: true)
 
         let medium = CGSize(width: 338, height: 148)
         let large = CGSize(width: 338, height: 354)
 
-        func card(_ family: WidgetFamily, _ snap: TunerSnapshot, size: CGSize) -> some View {
-            TunerWidgetView(snapshot: snap, family: family, actions: .none, usesContainerShape: false)
-                .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        func card(_ family: WidgetFamily, _ snap: TunerSnapshot, _ marquee: MarqueePosition = MarqueePosition(progress: 0)) -> some View {
+            let size = family == .systemLarge ? large : medium
+            return TunerWidgetView(
+                snapshot: snap,
+                family: family,
+                actions: .none,
+                marquee: marquee,
+                usesContainerShape: false
+            )
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        write(card(.systemMedium, nts1Playing, size: medium), "\(outDir)/01-medium-nts1.png")
-        write(card(.systemMedium, mixtapePlaying, size: medium), "\(outDir)/02-medium-mixtape.png")
-        write(card(.systemLarge, nts1Playing, size: large), "\(outDir)/03-large-nts1.png")
-        write(card(.systemLarge, mixtapePlaying, size: large), "\(outDir)/04-large-mixtape.png")
-        write(card(.systemLarge, volumeLow, size: large), "\(outDir)/05-large-volume-low.png")
-        write(card(.systemMedium, mixtapePaused, size: medium), "\(outDir)/06-medium-mixtape-paused.png")
+        // Both live lanes in every state; overflowing titles pinned at the
+        // start of their loop (progress 0).
+        write(card(.systemMedium, nts1Playing), "\(outDir)/01-medium-nts1-playing.png")
+        write(card(.systemMedium, nts2Playing), "\(outDir)/02-medium-nts2-playing.png")
+        write(card(.systemMedium, mixtapePlaying), "\(outDir)/03-medium-mixtape-playing.png")
+        write(card(.systemMedium, mixtapePaused), "\(outDir)/04-medium-mixtape-paused.png")
+        write(card(.systemMedium, idle), "\(outDir)/05-medium-idle.png")
+        write(card(.systemMedium, shortTitles), "\(outDir)/06-medium-short-titles.png")
+        write(card(.systemMedium, longAndMissing), "\(outDir)/07-medium-long-and-missing.png")
+        write(
+            card(.systemMedium, longAndMissing, MarqueePosition(progress: 0.5, reduceMotion: true)),
+            "\(outDir)/08-medium-reduce-motion.png"
+        )
+        write(card(.systemMedium, mixtapeConnecting), "\(outDir)/09-medium-mixtape-connecting.png")
+        write(card(.systemLarge, nts1Playing), "\(outDir)/10-large-nts1-playing.png")
+        write(card(.systemLarge, nts2Playing), "\(outDir)/11-large-nts2-playing.png")
+        write(card(.systemLarge, mixtapePlaying), "\(outDir)/12-large-mixtape-playing.png")
+        write(card(.systemLarge, mixtapePaused), "\(outDir)/13-large-mixtape-paused.png")
+        write(card(.systemLarge, idle), "\(outDir)/14-large-idle.png")
+        write(card(.systemLarge, longAndMissing), "\(outDir)/15-large-long-and-missing.png")
+        write(card(.systemLarge, nts1Failed), "\(outDir)/16-large-nts1-failed.png")
+
+        guard let motionDir else { return }
+        makeDirectory(motionDir)
+        // One full right-to-left loop per lane. Progress 1.0 must draw the
+        // same pixels as 0.0, which is what makes the loop seamless.
+        let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: longNTS1, ch2: nts2)
+        for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
+            for (tag, progress) in [("000", 0.0), ("025", 0.25), ("050", 0.5), ("075", 0.75), ("100", 1.0)] {
+                write(card(family, marqueeState, MarqueePosition(progress: progress)), "\(motionDir)/\(name)-marquee-rtl-\(tag).png")
+            }
+            let frameCount = 32
+            let frames = (0..<frameCount).map { index in
+                (renderCGImage(card(family, marqueeState, MarqueePosition(progress: Double(index) / Double(frameCount)))), 0.08)
+            }
+            writeGIF(frames: frames, path: "\(motionDir)/\(name)-marquee-rtl.gif")
+        }
+    }
+
+    static func makeDirectory(_ path: String) {
+        do {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        } catch {
+            fputs("cannot create \(path): \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
     }
 
     @MainActor
-    static func write(_ view: some View, _ path: String) {
+    static func renderCGImage(_ view: some View) -> CGImage {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let png = bitmap.representation(using: .png, properties: [:]) else {
-            fputs("render failed \(path)\n", stderr)
+        guard let cgImage = renderer.cgImage else {
+            fputs("render failed\n", stderr)
+            exit(1)
+        }
+        return cgImage
+    }
+
+    static func writeCGImage(_ cgImage: CGImage, _ path: String) {
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+            fputs("png encode failed \(path)\n", stderr)
             exit(1)
         }
         do {
@@ -102,6 +173,38 @@ struct PreviewRenderer {
             fputs("write failed \(path): \(error.localizedDescription)\n", stderr)
             exit(1)
         }
-        print("wrote \(path) \(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
+        print("wrote \(path) \(cgImage.width)x\(cgImage.height)")
+    }
+
+    static func writeGIF(frames: [(CGImage, Double)], path: String) {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let dest = CGImageDestinationCreateWithURL(url, UTType.gif.identifier as CFString, frames.count, nil) else {
+            fputs("gif destination failed \(path)\n", stderr)
+            exit(1)
+        }
+        let fileProps: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
+        ]
+        CGImageDestinationSetProperties(dest, fileProps as CFDictionary)
+        for (image, delay) in frames {
+            let frameProps: [CFString: Any] = [
+                kCGImagePropertyGIFDictionary: [
+                    kCGImagePropertyGIFDelayTime: delay,
+                    kCGImagePropertyGIFUnclampedDelayTime: delay
+                ]
+            ]
+            CGImageDestinationAddImage(dest, image, frameProps as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(dest) else {
+            fputs("gif finalize failed \(path)\n", stderr)
+            exit(1)
+        }
+        print("wrote \(path) (\(frames.count) frames)")
+    }
+
+    @MainActor
+    static func write(_ view: some View, _ path: String) {
+        let cgImage = renderCGImage(view)
+        writeCGImage(cgImage, path)
     }
 }

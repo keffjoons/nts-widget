@@ -29,27 +29,37 @@ installed widget can show.
 
 1. Add the `NTS Radio` widget to the desktop in medium and in large.
 2. Confirm the faceplate renders (not a blank black rectangle): full-width
-   anodized shell with clean rounded outer bevel, channel stack with the
-   crimson `1` and bone `2` buttons on the left, the dial unit with the
-   16-glyph mixtape ring, the brushed centre cap, and the AirPlay icon in the
-   bottom-right corner.
-3. In large, confirm the readout deck below the faceplate: station, state,
-   and the NTS 1 / NTS 2 show rows inside the rounded recessed tray.
+   anodized shell with clean rounded outer bevel, an unnumbered crimson NTS 1
+   button and an unnumbered bone NTS 2 button on the left (no `1` / `2` badges
+   anywhere), the dial unit with the 16-glyph mixtape ring, the brushed centre
+   cap, and the recessed circular AirPlay button in the bottom-right corner.
+   The channel buttons sit differently per size: in medium, NTS 1 is to the
+   left of NTS 2, side by side; in large, NTS 1 is stacked above NTS 2.
+3. In both sizes, confirm the recessed readout shows two rows at all times, in
+   every state (idle, playing, paused, connecting, failed, mixtape): NTS 1 with
+   a red cue bar and tint above NTS 2 with a white/bone cue bar and tint, each
+   with its live show title or a muted `Live radio`. Neither row carries a
+   number badge, and no mixtape name appears in the readout, even while a
+   mixtape plays.
+4. With a title too long for its row, confirm it slides right to left on a
+   seamless loop; a title that fits stays still. With Reduce Motion on, an
+   overflowing title stays still and is tail-truncated.
 
 ## Faceplate controls
 
 Run each in both medium and large.
 
-1. Tap the `1` button: NTS 1 starts, its LED lights. Tap `2`: switches to NTS 2.
+1. Tap the red NTS 1 button: NTS 1 starts, its LED lights. Tap the bone NTS 2
+   button: switches to NTS 2.
 2. Tap the dial cap: pauses (LED off). Tap again: resumes the same source.
 3. Tap each of the 16 mixtape glyphs: that mixtape plays, the pointer moves to
    it, the glyph is bright with a glow, and the mixtape LED lights. Pause and
    confirm the glow and LED go off while the pointer stays.
-4. Tap the bottom-right AirPlay icon: macOS presents the per-app AirPlay route
+4. Tap the bottom-right recessed AirPlay button: macOS presents the per-app AirPlay route
    picker popover near the pointer. Choosing an AirPlay output routes only NTS
    Radio audio without switching system-wide macOS output. Dismissing closes the
    transient picker panel cleanly.
-5. In large, the readout deck NTS 1 / NTS 2 rows behave like the faceplate
+5. Tapping the NTS 1 / NTS 2 readout rows behaves like the faceplate
    channel buttons.
 
 ## Playback flow
@@ -63,9 +73,10 @@ Run each in both medium and large.
 
 ## Live show rollover
 
-1. Play NTS 1 a few minutes before the current show's end time.
-2. Without touching the widget, confirm the show title rolls over to the next
-   show shortly after the scheduled end. The first re-fetch is 15 s after the
+1. Keep the host running a few minutes before either channel's current show
+   ends (the large readout shows `until HH:MM`). Playback is not required.
+2. Without touching the widget, confirm that row's title rolls over to the
+   next show shortly after the scheduled end. The first re-fetch is 15 s after the
    end (never sooner than 30 s from the previous fetch). If the fetch
    succeeds but the API still reports the ended show, the host retries every
    30 s, so expect the rollover within roughly 15–45 s of the end, and
@@ -76,15 +87,15 @@ Run each in both medium and large.
    after 5 min — not every 30 s. With no end time at all the host re-fetches
    every 5 min. A refresh that returns the same show (even with extra
    whitespace) causes no state write and no widget reload.
-3. Pause, switch to a mixtape, or let the stream stall (status shows
-   `Connecting`): no further live metadata fetches happen until audio is
-   playing again
-   (`log stream --predicate 'category == "RadioPlayerService"'` shows no
-   new `live metadata refresh` lines).
+3. Stay idle, pause, play a mixtape, or let the stream stall: both rows keep
+   rolling over on the same schedule, because the host refreshes live
+   metadata for its whole lifetime
+   (`log stream --predicate 'category == "RadioPlayerService"'` keeps showing
+   `live metadata refresh` lines).
 
 ## Failure path
 
 1. Disable network temporarily.
-2. Tap a channel: the failed source's LED turns red; in large the readout
-   says so.
+2. Tap a channel: the failed source's LED turns red, and both rows stay
+   visible; in large that channel's readout row says `No signal — tap to retry`.
 3. Re-enable network and tap again: playback recovers.

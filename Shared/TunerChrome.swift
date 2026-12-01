@@ -1,21 +1,82 @@
 import SwiftUI
 import WidgetKit
-#if canImport(AppKit)
 import AppKit
-#endif
+import CoreText
 
-// The widget drawn as the Atonemo x NTS radio player faceplate
-// (docs/reference/atonemo-nts-radio-player.png): two stacked channel modules
-// with concave buttons on the left, the 16-mixtape knurled jog-wheel on the
-// right, and an AirPlay output picker trigger in the bottom-right corner.
-// Every control is a `Link` to an ntsradio:// URL handled by the host app —
-// see Shared/WidgetAction.swift. Everything here is static drawing, because
-// render paths that do work have previously frozen the widget host.
-// Render-path I/O (see `TunerArtwork`) is local bundled artwork only (bundled
-// PNG glyphs and named-image fallbacks; zero network I/O, timers, animations,
-// or host IPC).
+// Hardware-style NTS Radio faceplate widget: channel 1 & 2 concave buttons,
+// the 16-mixtape knurled jog-wheel, a bottom-right AirPlay output picker, and
+// a recessed readout with two permanent live rows (NTS 1 red above, NTS 2
+// bone below) whatever is playing. A title wider than its lane loops right
+// to left, stepped by pre-computed WidgetKit timeline entries (no timers or
+// infinite animations). Every control is a `Link` to an ntsradio:// URL
+// handled by the host app — see Shared/WidgetAction.swift. Render-path I/O
+// (see `TunerArtwork`) is local bundled artwork only (cached in memory; zero
+// network I/O, timers, infinite animations, or host IPC).
 
-// MARK: - Snapshot
+// MARK: - Snapshot & live lanes
+
+/// One permanent row of the readout: NTS 1 on top, NTS 2 below, independent
+/// of which stream (live channel or mixtape) is playing.
+enum LiveLane: Int, CaseIterable, Sendable {
+    case nts1 = 0
+    case nts2 = 1
+
+    var station: Station {
+        switch self {
+        case .nts1: return .nts1
+        case .nts2: return .nts2
+        }
+    }
+
+    /// Matches the channel's concave button: red for NTS 1, bone for NTS 2.
+    var cueColor: Color {
+        switch self {
+        case .nts1: return Theme.Hardware.redBowlBottom
+        case .nts2: return Theme.Hardware.boneRim
+        }
+    }
+}
+
+/// What one lane shows: the channel's current show, or a muted fallback when
+/// its title is missing. Never a mixtape name.
+struct LiveLaneItem: Equatable, Sendable {
+    static let fallbackTitle = "Live radio"
+
+    let lane: LiveLane
+    let title: String
+    /// Second line on the large readout, e.g. "London · until 13:00".
+    let detail: String?
+    let isActive: Bool
+    let isFault: Bool
+    let isFallbackTitle: Bool
+
+    var station: Station { lane.station }
+
+    static func make(for lane: LiveLane, snapshot: TunerSnapshot) -> LiveLaneItem {
+        let station = lane.station
+        let info = snapshot.info(for: station)
+        let title = info.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isFault = snapshot.failed && snapshot.current == station
+
+        var parts: [String] = []
+        if let location = info.location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+            parts.append(location)
+        }
+        if let end = info.end {
+            parts.append("until \(end.formatted(date: .omitted, time: .shortened))")
+        }
+        let detail = isFault ? "No signal — tap to retry" : (parts.isEmpty ? nil : parts.joined(separator: " · "))
+
+        return LiveLaneItem(
+            lane: lane,
+            title: title.isEmpty ? fallbackTitle : title,
+            detail: detail,
+            isActive: snapshot.isActive(station),
+            isFault: isFault,
+            isFallbackTitle: title.isEmpty
+        )
+    }
+}
 
 struct TunerSnapshot: Equatable {
     var current: Station?
@@ -74,7 +135,7 @@ struct TunerSnapshot: Equatable {
         station == dialedMixtape && isActive(station) && !failed
     }
 
-    /// Index on the Atonemo ring; the pointer sits at `dialPosition * 22.5°`.
+    /// Index on the dial ring; the pointer sits at `dialPosition * 22.5°`.
     var dialPosition: Int { Station.atonemoDialOrder.firstIndex(of: dialedMixtape) ?? 0 }
 
     func info(for station: Station) -> ChannelInfo {
@@ -84,19 +145,34 @@ struct TunerSnapshot: Equatable {
         default: return ChannelInfo()
         }
     }
+
+    func laneItem(for lane: LiveLane) -> LiveLaneItem {
+        LiveLaneItem.make(for: lane, snapshot: self)
+    }
 }
 
 /// Loads mixtape glyphs for the widget and the offscreen preview renderer.
 /// Prefers a bundled PNG (MixtapeIcons/ in the extension) over the asset catalog,
 /// because Image("name") can fail to resolve from Assets.car at widget runtime.
-/// This is the only I/O on the render path: synchronous reads of the PNGs,
-/// then `Bundle.image(forResource:)` / `NSImage(named:)` from local bundles —
-/// local bundled artwork only (bundled PNG glyphs and named-image fallbacks; zero network I/O, timers, animations, or host IPC).
+/// Cached in memory so multi-entry WidgetKit timelines read each PNG once.
 enum TunerArtwork {
     /// Set by the preview renderer, which has no compiled asset catalog.
     static var directory: URL?
+    private static let cache = NSCache<NSString, NSImage>()
 
     static func image(named name: String) -> NSImage? {
+        let key = "\(directory?.path ?? "")::\(name)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        if let image = loadImage(named: name) {
+            cache.setObject(image, forKey: key)
+            return image
+        }
+        return nil
+    }
+
+    private static func loadImage(named name: String) -> NSImage? {
         if let directory {
             let url = directory.appendingPathComponent("\(name).png")
             if let image = NSImage(contentsOf: url) { return image }
@@ -168,6 +244,9 @@ struct TunerWidgetView: View {
     let snapshot: TunerSnapshot
     let family: WidgetFamily
     var actions: TunerActions = .widget
+    /// Marquee step from the timeline entry, or a pinned progress for
+    /// offscreen renders.
+    var marquee = MarqueePosition()
     /// True inside WidgetKit so the outer metallic rim follows the system's
     /// `ContainerRelativeShape`. False in offscreen previews, which use the
     /// matching continuous `widgetCornerRadius`.
@@ -176,16 +255,21 @@ struct TunerWidgetView: View {
     var body: some View {
         GeometryReader { geo in
             let layout = FaceplateLayout(widgetSize: geo.size, family: family)
-            if family == .systemLarge {
-                VStack(spacing: 0) {
+            let readout = ReadoutLayout(widgetSize: geo.size, family: family)
+            ZStack(alignment: .topLeading) {
+                if family == .systemLarge {
+                    VStack(spacing: 0) {
+                        HardwareFaceplate(snapshot: snapshot, actions: actions, layout: layout)
+                        Seam(axis: .horizontal)
+                        Plate()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
                     HardwareFaceplate(snapshot: snapshot, actions: actions, layout: layout)
-                    Seam(axis: .horizontal)
-                    ReadoutDeck(snapshot: snapshot, actions: actions)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Plate())
                 }
-            } else {
-                HardwareFaceplate(snapshot: snapshot, actions: actions, layout: layout)
+
+                LiveReadout(snapshot: snapshot, actions: actions, layout: readout, marquee: marquee)
+                    .position(x: readout.boxFrame.midX, y: readout.boxFrame.midY)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -221,46 +305,71 @@ struct TunerWidgetView: View {
 struct FaceplateLayout {
     /// The widget's continuous corner radius on macOS.
     static let widgetCornerRadius: CGFloat = 22
-    /// A vertical `Seam`: 1 pt groove + 0.5 pt lip.
+    /// A vertical or horizontal `Seam`: 1 pt groove + 0.5 pt lip.
     static let seamWidth: CGFloat = 1.5
     static let mixtapeStep = 360.0 / 16
     /// Minimum gap between neighbouring mixtape tap targets.
     static let mixtapeKeyGap: CGFloat = 0.5
-    /// Inset from an outer rounded corner to keep badges, LEDs, and the AirPlay
-    /// control optically centered inside the 22 pt continuous corner radius.
+    /// Inset from an outer rounded corner to keep LEDs and the AirPlay control
+    /// optically centered inside the 22 pt continuous corner radius.
     static let cornerInset: CGFloat = 18
     /// Square tap target for the AirPlay route picker button.
     static let airplayButtonSide: CGFloat = 24
+    /// Height of the side-by-side NTS 1 / NTS 2 strip in the medium faceplate.
+    static let mediumButtonsHeight: CGFloat = 82
 
     let size: CGSize
+    let family: WidgetFamily
 
-    init(size: CGSize) {
+    init(size: CGSize, family: WidgetFamily = .systemMedium) {
         self.size = size
+        self.family = family
     }
 
-    /// Large: the top ~62% is the hardware unit, the rest the readout deck.
+    /// Large: the top ~70.6% (250 pt of 354 pt) is the hardware faceplate,
+    /// leaving a roomy two-lane readout deck underneath.
     init(widgetSize: CGSize, family: WidgetFamily) {
         if family == .systemLarge {
-            self.init(size: CGSize(width: widgetSize.width, height: (widgetSize.height * 0.616).rounded()))
+            self.init(
+                size: CGSize(width: widgetSize.width, height: (widgetSize.height * 0.706).rounded()),
+                family: family
+            )
         } else {
-            self.init(size: widgetSize)
+            self.init(size: widgetSize, family: family)
         }
     }
 
     // Plates
 
-    var leftWidth: CGFloat { 100 }
+    var leftWidth: CGFloat {
+        family == .systemLarge ? 104 : (size.width * 0.445).rounded()
+    }
     var plateWidth: CGFloat { size.width }
     var moduleHeight: CGFloat { (size.height - Self.seamWidth) / 2 }
+    var mediumChannelWidth: CGFloat { (leftWidth - Self.seamWidth) / 2 }
+    var mediumReadoutHeight: CGFloat { max(0, size.height - Self.mediumButtonsHeight - Self.seamWidth) }
+
+    /// Medium only: the left-column plate under the channel buttons that
+    /// holds the readout box (`ReadoutLayout`).
+    var mediumReadoutFrame: CGRect {
+        CGRect(x: 0, y: Self.mediumButtonsHeight + Self.seamWidth, width: leftWidth, height: mediumReadoutHeight)
+    }
+
     var dialFrame: CGRect {
         CGRect(x: leftWidth + Self.seamWidth, y: 0, width: plateWidth - leftWidth - Self.seamWidth, height: size.height)
     }
+
+    // Icon & control sizing
+
+    var airplayWellSize: CGFloat { family == .systemLarge ? 23 : 21 }
+    var airplayIconSize: CGFloat { family == .systemLarge ? 11.5 : 10.5 }
 
     // Dial unit (dial-local)
 
     var dialSide: CGFloat { min(dialFrame.width, dialFrame.height) }
     var dialScale: CGFloat { dialSide / 148 }
-    var mixtapeIconSize: CGFloat { min(16, max(11, dialSide * 0.08)) }
+    var mixtapeIconSize: CGFloat { min(20, max(14.5, dialSide * 0.098)) }
+
     /// Square tap target of a glyph: the icon plus padding, trimmed where the
     /// ring is tight (medium) so neighbouring `Link`s never overlap. Adjacent
     /// keys are the closest pair, so their axis-aligned gap bounds the side.
@@ -271,9 +380,17 @@ struct FaceplateLayout {
             .min() ?? .infinity
         return min(mixtapeIconSize + 8, tightest - Self.mixtapeKeyGap)
     }
-    var ringRadius: CGFloat { dialSide / 2 - dialSide * 0.06 - mixtapeIconSize / 2 }
-    var jogRadius: CGFloat { ringRadius - mixtapeIconSize / 2 - dialSide * 0.04 }
-    var dialCenter: CGPoint { CGPoint(x: dialFrame.width / 2, y: dialFrame.height / 2) }
+
+    var ringRadius: CGFloat { dialSide / 2 - dialSide * 0.042 - mixtapeIconSize / 2 }
+    var jogRadius: CGFloat { ringRadius - mixtapeIconSize / 2 - dialSide * 0.044 }
+
+    var dialCenter: CGPoint {
+        if family == .systemMedium {
+            let preferredX = min(dialFrame.width / 2, dialSide / 2 + 6)
+            return CGPoint(x: preferredX, y: dialFrame.height / 2)
+        }
+        return CGPoint(x: dialFrame.width / 2, y: dialFrame.height / 2)
+    }
 
     /// Dial-local centre of the glyph at `position` (clockwise from 12:00).
     func mixtapeKeyCenter(at position: Int) -> CGPoint {
@@ -286,7 +403,12 @@ struct FaceplateLayout {
         Station.atonemoDialOrder.indices.map { position in
             let center = mixtapeKeyCenter(at: position)
             let side = mixtapeKeySide
-            return CGRect(x: dialFrame.minX + center.x - side / 2, y: dialFrame.minY + center.y - side / 2, width: side, height: side)
+            return CGRect(
+                x: dialFrame.minX + center.x - side / 2,
+                y: dialFrame.minY + center.y - side / 2,
+                width: side,
+                height: side
+            )
         }
     }
 
@@ -309,6 +431,149 @@ struct FaceplateLayout {
             width: side,
             height: side
         )
+    }
+}
+
+// MARK: - Readout geometry & marquee
+
+/// The recessed readout box and its two lanes, shared by the views, the
+/// timeline provider (to decide whether any title has to slide), and tests.
+struct ReadoutLayout: Equatable {
+    static let cueWidth: CGFloat = 2.5
+    static let cueSpacing: CGFloat = 7
+    static let dividerHeight: CGFloat = 0.5
+
+    let family: WidgetFamily
+    /// Widget-space frame of the recessed box.
+    let boxFrame: CGRect
+
+    /// Medium: the box sits under the channel buttons in the left column.
+    /// Large: it fills the deck under the faceplate, inset 12 pt.
+    init(widgetSize: CGSize, family: WidgetFamily) {
+        self.family = family
+        let faceplate = FaceplateLayout(widgetSize: widgetSize, family: family)
+        if family == .systemLarge {
+            let top = faceplate.size.height + FaceplateLayout.seamWidth
+            let deck = CGRect(x: 0, y: top, width: widgetSize.width, height: max(0, widgetSize.height - top))
+            boxFrame = deck.insetBy(dx: 12, dy: 12)
+        } else {
+            let area = faceplate.mediumReadoutFrame
+            boxFrame = CGRect(
+                x: area.minX + 8,
+                y: area.minY + 6,
+                width: max(0, area.width - 15),
+                height: max(0, area.height - 14)
+            )
+        }
+    }
+
+    var cornerRadius: CGFloat { family == .systemLarge ? 10 : 12 }
+    var rowInset: CGFloat { family == .systemLarge ? 12 : 9 }
+    var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
+    var titleFontSize: CGFloat { family == .systemLarge ? 12 : 9.5 }
+    var titleFont: Font { .system(size: titleFontSize, weight: .medium) }
+
+    /// Visible width a title gets before it has to slide.
+    var laneWidth: CGFloat {
+        max(0, boxFrame.width - 2 * rowInset - Self.cueWidth - Self.cueSpacing)
+    }
+
+    /// CoreText advance width of `title` in the lane font, rounded up to a
+    /// whole point so marquee loops land on identical pixel positions.
+    func titleWidth(_ title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: titleFontSize, weight: .medium)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
+        return ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+    }
+
+    func overflows(_ title: String) -> Bool { titleWidth(title) > laneWidth }
+}
+
+/// Where the marquee is. Timeline entries advance `step`; offscreen renders
+/// pin `progress` (0...1 of one loop) and may force `reduceMotion`.
+struct MarqueePosition: Equatable, Sendable {
+    var step: Int = 0
+    var progress: Double? = nil
+    var reduceMotion: Bool? = nil
+}
+
+/// Right-to-left marquee for a title wider than its lane. The track repeats
+/// the title in slots one `cycleLength` wide, so sliding left by exactly one
+/// cycle draws the same pixels as not sliding at all.
+enum LiveMarquee {
+    /// Space between the end of one copy and the start of the next. At least
+    /// `stepDistance`, so a loop's wrap step never exposes the track's end.
+    static let gap: CGFloat = 28
+    /// Seconds between timeline entries and the per-step linear animation
+    /// (WidgetKit caps widget animations at 2 s).
+    static let stepInterval: TimeInterval = 2
+    /// Points slid per step: 12 pt/s.
+    static let stepDistance: CGFloat = 24
+    static let trackCopies = 3
+
+    enum Presentation: Equatable {
+        /// Fits, or Reduce Motion is on: drawn once, still, tail-truncated.
+        case stationary
+        /// Slid left by `offset` (0..<cycleLength) within loop number `loop`.
+        case scrolling(offset: CGFloat, loop: Int, cycleLength: CGFloat)
+    }
+
+    static func presentation(
+        title: String,
+        layout: ReadoutLayout,
+        position: MarqueePosition,
+        reduceMotion: Bool
+    ) -> Presentation {
+        guard !reduceMotion, layout.overflows(title) else { return .stationary }
+        let cycle = layout.titleWidth(title) + gap
+        if let progress = position.progress {
+            return .scrolling(offset: CGFloat(min(1, max(0, progress))) * cycle, loop: 0, cycleLength: cycle)
+        }
+        let travelled = CGFloat(max(0, position.step)) * stepDistance
+        let loop = (travelled / cycle).rounded(.down)
+        return .scrolling(offset: travelled - loop * cycle, loop: Int(loop), cycleLength: cycle)
+    }
+}
+
+/// Timeline steps that drive the marquee. One entry when every title fits;
+/// otherwise one entry per `LiveMarquee.stepInterval` across the refresh
+/// window. Steps count from the reference date, so a reload continues the
+/// loop instead of restarting it. Every entry carries the same state, so
+/// stepping never touches playback.
+enum LiveMarqueeSchedule {
+    static let refreshWindow: TimeInterval = 15 * 60
+
+    struct Step: Equatable, Sendable {
+        let date: Date
+        let step: Int
+    }
+
+    static func needsMotion(state: SharedPlayerState, widgetSize: CGSize, family: WidgetFamily) -> Bool {
+        let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
+        let snapshot = TunerSnapshot.from(state)
+        return LiveLane.allCases.contains { layout.overflows(snapshot.laneItem(for: $0).title) }
+    }
+
+    static func steps(
+        startingAt start: Date,
+        needsMotion: Bool,
+        interval: TimeInterval = LiveMarquee.stepInterval,
+        window: TimeInterval = refreshWindow
+    ) -> [Step] {
+        let interval = max(1, interval)
+        let first = Int((start.timeIntervalSinceReferenceDate / interval).rounded(.down))
+        guard needsMotion else { return [Step(date: start, step: first)] }
+
+        var result = [Step(date: start, step: first)]
+        var step = first + 1
+        var date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
+        let end = start.addingTimeInterval(window)
+        while date < end {
+            result.append(Step(date: date, step: step))
+            step += 1
+            date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
+        }
+        return result
     }
 }
 
@@ -360,15 +625,56 @@ private struct HardwareFaceplate: View {
     var body: some View {
         let size = layout.size
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ChannelModule(station: .nts1, snapshot: snapshot, actions: actions)
+            if layout.family == .systemLarge {
+                VStack(spacing: 0) {
+                    ChannelModule(
+                        station: .nts1,
+                        snapshot: snapshot,
+                        actions: actions,
+                        compact: false
+                    )
                     .frame(height: layout.moduleHeight)
-                Seam(axis: .horizontal)
-                ChannelModule(station: .nts2, snapshot: snapshot, actions: actions)
+                    Seam(axis: .horizontal)
+                    ChannelModule(
+                        station: .nts2,
+                        snapshot: snapshot,
+                        actions: actions,
+                        compact: false
+                    )
                     .frame(height: layout.moduleHeight)
+                }
+                .frame(width: layout.leftWidth)
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ChannelModule(
+                            station: .nts1,
+                            snapshot: snapshot,
+                            actions: actions,
+                            compact: true
+                        )
+                        .frame(width: layout.mediumChannelWidth)
+                        Seam(axis: .vertical)
+                        ChannelModule(
+                            station: .nts2,
+                            snapshot: snapshot,
+                            actions: actions,
+                            compact: true
+                        )
+                        .frame(width: layout.mediumChannelWidth)
+                    }
+                    .frame(height: FaceplateLayout.mediumButtonsHeight)
+
+                    Seam(axis: .horizontal)
+
+                    Plate()
+                        .frame(height: layout.mediumReadoutHeight)
+                }
+                .frame(width: layout.leftWidth)
             }
-            .frame(width: layout.leftWidth)
+
             Seam(axis: .vertical)
+
             DialUnit(snapshot: snapshot, actions: actions, layout: layout)
                 .frame(width: layout.dialFrame.width, height: layout.dialFrame.height)
         }
@@ -383,28 +689,31 @@ private struct ChannelModule: View {
     let station: Station
     let snapshot: TunerSnapshot
     let actions: TunerActions
+    let compact: Bool
 
     private var isRed: Bool { station == .nts1 }
 
     var body: some View {
         GeometryReader { geo in
-            let leftInset: CGFloat = 13
-            let rightInset: CGFloat = 10
-            let topInset: CGFloat = isRed ? 12 : 9
-            let bottomInset: CGFloat = isRed ? 7 : 10
-            let badge: CGFloat = geo.size.height > 90 ? 15 : 12
-            let availableHeight = geo.size.height - topInset - badge - bottomInset
-            let diameter = min(geo.size.width * 0.60, availableHeight - 2)
+            let ledSize: CGFloat = compact ? 5 : 5.5
+            let ledInsetRight: CGFloat = compact ? 11 : 13
+            let ledInsetTop: CGFloat = compact ? 11 : (isRed ? 14 : 12)
+            let verticalPadding: CGFloat = compact ? 26 : 32
+            let diameter = min(
+                geo.size.width * (compact ? 0.65 : 0.66),
+                max(28, geo.size.height - verticalPadding)
+            )
+            let buttonCenterY = geo.size.height / 2 + (compact ? 4 : 3)
+
             ZStack(alignment: .topLeading) {
                 Plate()
 
-                StationIcon(station: station)
-                    .foregroundStyle(Theme.Hardware.badge)
-                    .frame(width: badge, height: badge)
-                    .offset(x: leftInset, y: topInset)
-
-                StatusLED(isOn: snapshot.isActive(station), fault: snapshot.failed && snapshot.current == station, size: badge * 0.38)
-                    .position(x: geo.size.width - rightInset - badge * 0.25, y: topInset + badge / 2)
+                StatusLED(
+                    isOn: snapshot.isActive(station),
+                    fault: snapshot.failed && snapshot.current == station,
+                    size: ledSize
+                )
+                .position(x: geo.size.width - ledInsetRight, y: ledInsetTop)
 
                 ActionLink(actions: actions, destination: actions.play(station)) {
                     ConcaveButton(
@@ -416,7 +725,7 @@ private struct ChannelModule: View {
                     .contentShape(Circle())
                 }
                 .accessibilityLabel("Play \(station.displayName)")
-                .position(x: geo.size.width / 2, y: topInset + badge + availableHeight / 2)
+                .position(x: geo.size.width / 2, y: buttonCenterY)
             }
         }
     }
@@ -515,71 +824,98 @@ private struct DialUnit: View {
         ZStack(alignment: .topLeading) {
             Plate()
 
-            AtonemoBadge(height: min(13, 10.5 * scale))
-                .offset(x: 10, y: 12)
+            StatusLED(
+                isOn: snapshot.mixtapeIsOn,
+                fault: snapshot.failed && snapshot.current?.isLive == false,
+                size: min(6.5, 5.0 * scale)
+            )
+            .position(layout.mixtapeLEDCenter)
 
-            StatusLED(isOn: snapshot.mixtapeIsOn, fault: snapshot.failed && snapshot.current?.isLive == false, size: min(6, 4.6 * scale))
-                .position(layout.mixtapeLEDCenter)
-
-            AirPlayKey(actions: actions, side: FaceplateLayout.airplayButtonSide)
-                .position(layout.airplayButtonCenter)
+            AirPlayKey(
+                actions: actions,
+                wellSize: layout.airplayWellSize,
+                iconSize: layout.airplayIconSize,
+                side: FaceplateLayout.airplayButtonSide
+            )
+            .position(layout.airplayButtonCenter)
 
             JogWheel(snapshot: snapshot, actions: actions, radius: layout.jogRadius)
                 .position(layout.dialCenter)
 
             ForEach(Array(Station.atonemoDialOrder.enumerated()), id: \.element) { position, station in
-                MixtapeKey(station: station, snapshot: snapshot, actions: actions, iconSize: layout.mixtapeIconSize, side: layout.mixtapeKeySide)
-                    .position(layout.mixtapeKeyCenter(at: position))
+                MixtapeKey(
+                    station: station,
+                    snapshot: snapshot,
+                    actions: actions,
+                    iconSize: layout.mixtapeIconSize,
+                    side: layout.mixtapeKeySide
+                )
+                .position(layout.mixtapeKeyCenter(at: position))
             }
         }
     }
 }
 
-/// Silkscreened AirPlay icon in the bottom-right corner of the dial plate;
-/// tapping opens the host app's per-player AirPlay output picker.
+/// Recessed circular AirPlay control milled into the bottom-right corner of
+/// the dial plate, using the same monochrome silkscreen tone as the ring.
 private struct AirPlayKey: View {
     let actions: TunerActions
+    let wellSize: CGFloat
+    let iconSize: CGFloat
     let side: CGFloat
 
     var body: some View {
         ActionLink(actions: actions, destination: actions.airplay) {
-            Image(systemName: "airplayaudio")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
-                .frame(width: side, height: side)
-                .contentShape(Rectangle())
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.Hardware.socket, Theme.Hardware.obsidian],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.85), Color.white.opacity(0.11)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                    )
+                    .frame(width: wellSize, height: wellSize)
+
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.Hardware.dialFaceShade, Theme.Hardware.obsidianLit.opacity(0.88)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.42), Color.white.opacity(0.08)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.5
+                        )
+                    )
+                    .frame(width: wellSize - 2.5, height: wellSize - 2.5)
+
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
+                    .offset(y: -0.25)
+            }
+            .frame(width: side, height: side)
+            .contentShape(Circle())
         }
         .accessibilityLabel("Choose AirPlay output")
-    }
-}
-
-/// "NTS | Atonemo™": an inverted NTS block with the letters cut out, then the
-/// partner name, inside one hairline frame.
-private struct AtonemoBadge: View {
-    let height: CGFloat
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Rectangle()
-                .fill(Theme.Hardware.badge)
-                .overlay {
-                    Text("NTS")
-                        .font(.system(size: height * 0.66, weight: .heavy).width(.compressed))
-                        .italic()
-                        .blendMode(.destinationOut)
-                }
-                .compositingGroup()
-                .frame(width: height * 1.45)
-            Text("Atonemo™")
-                .font(.system(size: height * 0.56, weight: .medium))
-                .tracking(-0.2)
-                .foregroundStyle(Theme.Hardware.badge)
-                .fixedSize()
-                .padding(.horizontal, height * 0.26)
-        }
-        .frame(height: height)
-        .overlay(Rectangle().strokeBorder(Theme.Hardware.badge, lineWidth: 0.75))
-        .accessibilityLabel("NTS Atonemo")
     }
 }
 
@@ -622,7 +958,6 @@ private struct JogWheel: View {
         let cap = diameter * 0.3
 
         ZStack {
-            // Recessed well the wheel sits in.
             Circle()
                 .fill(Theme.Hardware.dialWell)
                 .overlay(
@@ -637,12 +972,10 @@ private struct JogWheel: View {
                 )
                 .frame(width: diameter + 5, height: diameter + 5)
 
-            // Wheel body + fine-toothed knurl.
             ZStack {
                 Circle().fill(Theme.Hardware.dialKnurl)
                 KnurlTeeth(teeth: Int(diameter * 1.1), depth: knurl)
                     .fill(Color.white.opacity(0.11))
-                // Machined face, turned on a lathe: a faint angular sheen.
                 Circle()
                     .fill(
                         AngularGradient(
@@ -737,7 +1070,6 @@ private struct SilverCap: View {
         Circle()
             .fill(LinearGradient(colors: [Theme.Hardware.capTop, Theme.Hardware.capBottom], startPoint: .top, endPoint: .bottom))
             .overlay(
-                // Chamfer: lit on top, falling off underneath.
                 Circle().strokeBorder(
                     LinearGradient(
                         colors: [Color.white.opacity(0.9), Color.black.opacity(0.25)],
@@ -748,7 +1080,6 @@ private struct SilverCap: View {
                 )
             )
             .overlay(
-                // Brushed face: a soft diagonal sheen.
                 Circle().fill(
                     LinearGradient(
                         colors: [Color.white.opacity(0.25), Color.clear, Color.white.opacity(0.08)],
@@ -763,149 +1094,169 @@ private struct SilverCap: View {
     }
 }
 
-// MARK: - Readout deck (systemLarge)
+// MARK: - Live readout (two permanent lanes)
 
-private struct ReadoutDeck: View {
+/// The recessed readout box: NTS 1 on top, NTS 2 below, in every state.
+private struct LiveReadout: View {
     let snapshot: TunerSnapshot
     let actions: TunerActions
-
-    private var station: Station? { snapshot.current }
+    let layout: ReadoutLayout
+    let marquee: MarqueePosition
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            nowPlaying
-            Spacer(minLength: 0)
-            VStack(spacing: 0) {
-                ShowRow(station: .nts1, snapshot: snapshot, actions: actions)
-                Seam(axis: .horizontal).padding(.horizontal, 8)
-                ShowRow(station: .nts2, snapshot: snapshot, actions: actions)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.black.opacity(0.22))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.6), Color.white.opacity(0.06)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    )
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
+        VStack(spacing: 0) {
+            LiveLaneRow(item: snapshot.laneItem(for: .nts1), actions: actions, layout: layout, marquee: marquee)
+                .frame(height: layout.rowHeight)
+            Rectangle()
+                .fill(Color.black.opacity(0.6))
+                .frame(height: ReadoutLayout.dividerHeight)
+            LiveLaneRow(item: snapshot.laneItem(for: .nts2), actions: actions, layout: layout, marquee: marquee)
+                .frame(height: layout.rowHeight)
+        }
+        .frame(width: layout.boxFrame.width, height: layout.boxFrame.height)
+        .background(Color.black.opacity(0.3))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.7), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
             )
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    @ViewBuilder
-    private var nowPlaying: some View {
-        let block = VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                StatusLED(isOn: snapshot.isOn && station != nil, fault: snapshot.failed, size: 5)
-                Text(station?.displayName ?? "NTS Radio")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(stateLabel)
-                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(snapshot.failed ? Theme.Hardware.ledFault : Theme.muted)
-            }
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.muted)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .monospacedDigit()
-        }
-
-        // A failed source retries from the readout; otherwise it's display only.
-        if snapshot.failed, let station {
-            ActionLink(actions: actions, destination: actions.play(station)) { block }
-        } else {
-            block
-        }
-    }
-
-    private var stateLabel: String {
-        if snapshot.failed { return "NO SIGNAL" }
-        if snapshot.isConnecting { return "CONNECTING" }
-        if snapshot.isPlaying { return station?.isLive == true ? "LIVE" : "PLAYING" }
-        return station == nil ? "STANDBY" : "PAUSED"
-    }
-
-    private var detail: String {
-        if snapshot.failed { return "Couldn’t connect — tap to try again." }
-        guard let station else { return "Press 1 or 2, or pick a mixtape on the dial." }
-        guard station.isLive else { return station.blurb }
-        let info = snapshot.info(for: station)
-        var parts = [info.title ?? "Live"]
-        if let end = info.end {
-            parts.append("until \(end.formatted(date: .omitted, time: .shortened))")
-        }
-        return parts.joined(separator: " · ")
+        )
     }
 }
 
-/// One live channel's current show; tapping plays that channel.
-private struct ShowRow: View {
-    let station: Station
-    let snapshot: TunerSnapshot
+/// One lane: the channel's cue bar and a tinted row behind its show title.
+/// Tapping the row plays that channel.
+private struct LiveLaneRow: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    let item: LiveLaneItem
     let actions: TunerActions
+    let layout: ReadoutLayout
+    let marquee: MarqueePosition
 
     var body: some View {
-        let info = snapshot.info(for: station)
-        ActionLink(actions: actions, destination: actions.play(station)) {
-            HStack(spacing: 8) {
-                StationIcon(station: station)
-                    .foregroundStyle(Theme.Hardware.badge)
-                    .frame(width: 12, height: 12)
-                Text(info.title ?? station.displayName)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if let end = info.end {
-                    Text("–\(end.formatted(date: .omitted, time: .shortened))")
-                        .font(.system(size: 9))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.muted)
-                        .fixedSize()
+        let cue = item.lane.cueColor
+        let isLarge = layout.family == .systemLarge
+        let presentation = LiveMarquee.presentation(
+            title: item.title,
+            layout: layout,
+            position: marquee,
+            reduceMotion: marquee.reduceMotion ?? systemReduceMotion
+        )
+
+        ActionLink(actions: actions, destination: actions.play(item.station)) {
+            HStack(spacing: ReadoutLayout.cueSpacing) {
+                Capsule()
+                    .fill(cue)
+                    .frame(width: ReadoutLayout.cueWidth, height: max(0, layout.rowHeight - (isLarge ? 16 : 10)))
+                    .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    MarqueeTitle(item: item, layout: layout, presentation: presentation, step: marquee.step)
+                    if isLarge, let detail = item.detail {
+                        Text(detail)
+                            .font(.system(size: 9))
+                            .monospacedDigit()
+                            .foregroundStyle(item.isFault ? Theme.Hardware.ledFault : Theme.muted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
-                StatusLED(isOn: snapshot.isActive(station), fault: snapshot.failed && snapshot.current == station, size: 4)
+                .frame(width: layout.laneWidth, alignment: .leading)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 23)
+            .padding(.horizontal, layout.rowInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                LinearGradient(
+                    colors: [cue.opacity(item.isActive ? 0.2 : 0.1), cue.opacity(0.015)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("\(station.displayName), \(info.title ?? "live")")
-        .accessibilityValue(snapshot.isActive(station) ? "Playing" : "")
+        .accessibilityLabel("\(item.station.displayName), \(item.title)")
+        .accessibilityValue(item.isActive ? "Playing" : "")
+    }
+}
+
+/// A lane's show title: still when it fits, otherwise a clipped track that
+/// slides right to left one timeline step at a time. On a loop's wrap step
+/// the track swaps identity and both copies slide by the same step distance,
+/// so the hand-off draws identical pixels and the loop reads as seamless.
+private struct MarqueeTitle: View {
+    let item: LiveLaneItem
+    let layout: ReadoutLayout
+    let presentation: LiveMarquee.Presentation
+    let step: Int
+
+    var body: some View {
+        let color = item.isFallbackTitle ? Theme.muted : Theme.ink
+        switch presentation {
+        case .stationary:
+            Text(item.title)
+                .font(layout.titleFont)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        case let .scrolling(offset, loop, cycleLength):
+            HStack(spacing: 0) {
+                ForEach(0..<LiveMarquee.trackCopies, id: \.self) { _ in
+                    Text(item.title)
+                        .font(layout.titleFont)
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(width: cycleLength, alignment: .leading)
+                }
+            }
+            .fixedSize()
+            .offset(x: -offset)
+            .id(loop)
+            .transition(.asymmetric(
+                insertion: .offset(x: LiveMarquee.stepDistance),
+                removal: .offset(x: -LiveMarquee.stepDistance)
+            ))
+            .frame(width: layout.laneWidth, alignment: .leading)
+            .clipped()
+            .mask(edgeFade)
+            .animation(.linear(duration: LiveMarquee.stepInterval), value: step)
+        }
+    }
+
+    private var edgeFade: some View {
+        let fade = min(0.2, 5 / max(1, layout.laneWidth))
+        return LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: fade),
+                .init(color: .black, location: 1 - fade),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 }
 
 // MARK: - Station icon
 
-/// Live channels draw as a square badge with the number cut out; mixtapes use
-/// the bundled glyph template-tinted by the caller's foreground style.
+/// Mixtapes render their bundled monochrome glyph template-tinted by the
+/// caller's foreground style; live channels draw a minimal color-matched dot
+/// rather than decorative numeric badges.
 struct StationIcon: View {
     let station: Station
 
     var body: some View {
-        if let channel = station.channel {
-            GeometryReader { geometry in
-                Rectangle()
-                    .overlay {
-                        Text(channel)
-                            .font(.system(size: geometry.size.width * 0.78, weight: .bold))
-                            .blendMode(.destinationOut)
-                    }
-                    .compositingGroup()
-            }
+        if station.isLive {
+            Circle()
+                .fill(station == .nts1 ? Theme.Hardware.redBowlBottom : Theme.Hardware.boneRim)
         } else if let image = TunerArtwork.image(named: station.assetName) {
             Image(nsImage: image)
                 .resizable()
