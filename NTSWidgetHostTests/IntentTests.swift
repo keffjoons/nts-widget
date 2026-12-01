@@ -92,12 +92,85 @@ final class WidgetActionTests: XCTestCase {
             "https://play?station=nts1",      // wrong scheme
             "ntsradio://unknown",             // unknown action
             "ntsradio://play",                // missing station
-            "ntsradio://play?station=nts9"    // unknown station
+            "ntsradio://play?station=nts9",   // unknown station
+            "ntsradio://volume",              // missing delta
+            "ntsradio://volume?delta=left",   // unknown delta
+            "ntsradio://volume?delta=",       // empty delta
+            "ntsradio://vol?delta=up",        // wrong host
+            "https://volume?delta=up"         // wrong scheme
         ]
 
         for raw in rejected {
             let url = URL(string: raw)!
             XCTAssertNil(WidgetAction(url: url), raw)
         }
+    }
+
+    func testVolumeActionsRoundTrip() {
+        for direction in [VolumeDirection.up, .down] {
+            let action = WidgetAction.adjustVolume(direction)
+
+            XCTAssertEqual(WidgetAction(url: action.url), action, direction.rawValue)
+        }
+    }
+
+    func testVolumeURLsNameTheDelta() {
+        XCTAssertEqual(WidgetAction.adjustVolume(.up).url.absoluteString, "ntsradio://volume?delta=up")
+        XCTAssertEqual(WidgetAction.adjustVolume(.down).url.absoluteString, "ntsradio://volume?delta=down")
+        XCTAssertEqual(WidgetAction(url: URL(string: "ntsradio://volume?delta=up")!), .adjustVolume(.up))
+        XCTAssertEqual(WidgetAction(url: URL(string: "ntsradio://volume?delta=down")!), .adjustVolume(.down))
+    }
+
+    func testVolumeDirectionStepsOneDetent() {
+        XCTAssertEqual(VolumeDirection.up.delta, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(VolumeDirection.down.delta, -0.1, accuracy: 0.0001)
+    }
+
+    func testAirPlayActionRoundTrips() {
+        XCTAssertEqual(WidgetAction.airplay.url.absoluteString, "ntsradio://airplay")
+        XCTAssertEqual(WidgetAction(url: WidgetAction.airplay.url), .airplay)
+    }
+
+    /// The widget's AirPlay icon must open the AirPlay URL.
+    func testWidgetActionsWireAirPlayLink() {
+        XCTAssertEqual(TunerActions.widget.airplay, WidgetAction.airplay.url)
+    }
+}
+
+@MainActor
+final class WidgetActionURLHandlerTests: XCTestCase {
+    func testAirPlayLinkInvokesPresenter() async {
+        let controller = MockPlaybackController()
+        var airplayCalls = 0
+        let handler = WidgetActionURLHandler(
+            controller: { controller },
+            presentAirPlay: { airplayCalls += 1 }
+        )
+
+        await handler.perform(.airplay).value
+
+        XCTAssertEqual(airplayCalls, 1)
+        XCTAssertTrue(controller.playedStations.isEmpty)
+        XCTAssertEqual(controller.toggleCallCount, 0)
+    }
+
+    func testVolumeLinksStepTheHostController() async {
+        var initial = SharedPlayerState.idle()
+        initial.volume = 0.5
+        let controller = MockPlaybackController(initialState: initial)
+        let handler = WidgetActionURLHandler(controller: { controller })
+
+        await handler.perform(.adjustVolume(.up)).value
+        XCTAssertEqual(controller.currentState().volume, 0.6, accuracy: 0.0001)
+
+        await handler.perform(.adjustVolume(.down)).value
+        await handler.perform(.adjustVolume(.down)).value
+        XCTAssertEqual(controller.currentState().volume, 0.4, accuracy: 0.0001)
+
+        XCTAssertEqual(controller.volumeDeltas.count, 3)
+        XCTAssertEqual(controller.volumeDeltas[0], VolumeDirection.up.delta, accuracy: 0.0001)
+        XCTAssertEqual(controller.volumeDeltas[1], VolumeDirection.down.delta, accuracy: 0.0001)
+        XCTAssertTrue(controller.playedStations.isEmpty)
+        XCTAssertEqual(controller.toggleCallCount, 0)
     }
 }

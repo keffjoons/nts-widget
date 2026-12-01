@@ -1,22 +1,38 @@
+// Offscreen preview renderer for the widget faceplate. Compile against the
+// shared sources (outside the repo) and point it at an output directory:
+//
+//   swiftc -parse-as-library -o /tmp/nts-render-v2 scripts/render-v2.swift \
+//     Shared/TunerChrome.swift Shared/Theme.swift Shared/Station.swift \
+//     Shared/SharedPlayerState.swift Shared/WidgetAction.swift \
+//     Shared/AppConstants.swift Shared/NTSLiveMetadataService.swift
+//   /tmp/nts-render-v2 <output-dir> NTSWidgetExtension/MixtapeIcons
 import AppKit
+import Foundation
 import SwiftUI
 import WidgetKit
-import Foundation
 
 @main
 struct PreviewRenderer {
+    @MainActor
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
 
-        let outDir = CommandLine.arguments.dropFirst().first ?? FileManager.default.currentDirectoryPath
-        try! FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-
-        if CommandLine.arguments.count > 2 {
-            TunerArtwork.directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+        let arguments = CommandLine.arguments.dropFirst()
+        guard let outDir = arguments.first else {
+            fputs("usage: render-v2 <output-dir> [mixtape-icons-dir]\n", stderr)
+            exit(1)
+        }
+        do {
+            try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        } catch {
+            fputs("cannot create \(outDir): \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        if arguments.count > 1 {
+            TunerArtwork.directory = URL(fileURLWithPath: arguments[arguments.startIndex + 1], isDirectory: true)
         }
 
-        // Sample data matching the official Tuner README screenshot.
         let calendar = Calendar.current
         let until = calendar.date(from: DateComponents(calendar: calendar, hour: 13, minute: 0)) ?? Date()
         let nts1 = TunerSnapshot.ChannelInfo(
@@ -34,42 +50,39 @@ struct PreviewRenderer {
             nextStart: until
         )
 
-        let nts1Playing = TunerSnapshot(
-            current: .nts1,
-            isPlaying: true,
-            isConnecting: false,
-            failed: false,
-            dialedMixtape: .poolside,
-            volume: 0.82,
-            nts1: nts1,
-            nts2: nts2
-        )
-        let poolsidePlaying = TunerSnapshot(
-            current: .poolside,
-            isPlaying: true,
-            isConnecting: false,
-            failed: false,
-            dialedMixtape: .poolside,
-            volume: 0.82,
-            nts1: nts1,
-            nts2: nts2
-        )
+        func snapshot(_ current: Station, dialed: Station, volume: Double, playing: Bool = true) -> TunerSnapshot {
+            TunerSnapshot(
+                current: current,
+                isPlaying: playing,
+                isConnecting: false,
+                failed: false,
+                dialedMixtape: dialed,
+                volume: volume,
+                nts1: nts1,
+                nts2: nts2
+            )
+        }
+
+        let nts1Playing = snapshot(.nts1, dialed: .poolside, volume: 0.8)
+        let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime, volume: 0.8)
+        let volumeLow = snapshot(.sheetMusic, dialed: .sheetMusic, volume: 0.2)
+        let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, volume: 0.8, playing: false)
 
         let medium = CGSize(width: 338, height: 148)
         let large = CGSize(width: 338, height: 354)
 
-        func card(_ family: WidgetFamily, _ snap: TunerSnapshot, icons: Bool?, size: CGSize) -> some View {
-            TunerWidgetView(snapshot: snap, family: family, actions: .none, showsIcons: icons)
+        func card(_ family: WidgetFamily, _ snap: TunerSnapshot, size: CGSize) -> some View {
+            TunerWidgetView(snapshot: snap, family: family, actions: .none, usesContainerShape: false)
                 .frame(width: size.width, height: size.height)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        write(card(.systemMedium, nts1Playing, icons: true, size: medium), "\(outDir)/v5-dark-medium.png")
-        write(card(.systemLarge, nts1Playing, icons: true, size: large), "\(outDir)/v5-dark-large.png")
-        write(card(.systemMedium, poolsidePlaying, icons: true, size: medium), "\(outDir)/v5-dark-medium-mixtape.png")
-        write(card(.systemLarge, poolsidePlaying, icons: true, size: large), "\(outDir)/v5-dark-large-mixtape.png")
-        // Dots-only large, for comparison with the left README panel
-        write(card(.systemLarge, nts1Playing, icons: false, size: large), "\(outDir)/v5-dark-large-dots.png")
+        write(card(.systemMedium, nts1Playing, size: medium), "\(outDir)/01-medium-nts1.png")
+        write(card(.systemMedium, mixtapePlaying, size: medium), "\(outDir)/02-medium-mixtape.png")
+        write(card(.systemLarge, nts1Playing, size: large), "\(outDir)/03-large-nts1.png")
+        write(card(.systemLarge, mixtapePlaying, size: large), "\(outDir)/04-large-mixtape.png")
+        write(card(.systemLarge, volumeLow, size: large), "\(outDir)/05-large-volume-low.png")
+        write(card(.systemMedium, mixtapePaused, size: medium), "\(outDir)/06-medium-mixtape-paused.png")
     }
 
     @MainActor
@@ -83,7 +96,12 @@ struct PreviewRenderer {
             fputs("render failed \(path)\n", stderr)
             exit(1)
         }
-        try! png.write(to: URL(fileURLWithPath: path))
+        do {
+            try png.write(to: URL(fileURLWithPath: path))
+        } catch {
+            fputs("write failed \(path): \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
         print("wrote \(path) \(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
     }
 }

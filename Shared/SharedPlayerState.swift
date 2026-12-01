@@ -19,6 +19,19 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     var metadataUpdatedAt: Date? = nil
     /// The mixtape the dial bead sits on. Stays put while a live channel is playing, like Tuner.
     var dialedMixtape: Station = .poolside
+    /// Host player volume, 0...1. Owned by the host; the widget only displays it.
+    var volume: Double = SharedPlayerState.defaultVolume
+
+    static let defaultVolume = 1.0
+
+    /// Clamps to 0...1 and snaps to hundredths, falling back to the default for
+    /// non-finite input. Snapping keeps every stored volume on the detent grid, so
+    /// off-grid values like 0.99995 (or 0.7000000001 from repeated ±0.1 steps)
+    /// never reach shared state and exact comparison stays meaningful.
+    static func clampedVolume(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultVolume }
+        return (min(1, max(0, value)) * 100).rounded() / 100
+    }
 
     static func idle(updatedAt: Date = .now) -> SharedPlayerState {
         SharedPlayerState(
@@ -101,6 +114,35 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
         case .nts2: return nts2NextStart
         default: return nil
         }
+    }
+}
+
+// Decoding lives in an extension so the memberwise initializer survives.
+// Fields added after 1.0 (`dialedMixtape`, `volume`) are optional on disk so a
+// state file written by an older build still loads instead of falling back to idle.
+extension SharedPlayerState {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        currentStation = try c.decodeIfPresent(Station.self, forKey: .currentStation)
+        isPlaying = try c.decode(Bool.self, forKey: .isPlaying)
+        statusText = try c.decode(String.self, forKey: .statusText)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        nts1NowTitle = try c.decodeIfPresent(String.self, forKey: .nts1NowTitle)
+        nts2NowTitle = try c.decodeIfPresent(String.self, forKey: .nts2NowTitle)
+        nts1Location = try c.decodeIfPresent(String.self, forKey: .nts1Location)
+        nts2Location = try c.decodeIfPresent(String.self, forKey: .nts2Location)
+        nts1End = try c.decodeIfPresent(Date.self, forKey: .nts1End)
+        nts2End = try c.decodeIfPresent(Date.self, forKey: .nts2End)
+        nts1NextTitle = try c.decodeIfPresent(String.self, forKey: .nts1NextTitle)
+        nts2NextTitle = try c.decodeIfPresent(String.self, forKey: .nts2NextTitle)
+        nts1NextStart = try c.decodeIfPresent(Date.self, forKey: .nts1NextStart)
+        nts2NextStart = try c.decodeIfPresent(Date.self, forKey: .nts2NextStart)
+        metadataUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .metadataUpdatedAt)
+        dialedMixtape = try c.decodeIfPresent(Station.self, forKey: .dialedMixtape) ?? .poolside
+        volume = SharedPlayerState.clampedVolume(
+            try c.decodeIfPresent(Double.self, forKey: .volume) ?? SharedPlayerState.defaultVolume
+        )
     }
 }
 

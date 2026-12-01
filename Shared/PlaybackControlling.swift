@@ -4,5 +4,6 @@ import Foundation
 protocol PlaybackControlling: AnyObject {
     func play(station: Station) async throws -> SharedPlayerState
     func togglePlayback() async throws -> SharedPlayerState
+    func adjustVolume(delta: Double) async -> SharedPlayerState
     func currentState() -> SharedPlayerState
 }

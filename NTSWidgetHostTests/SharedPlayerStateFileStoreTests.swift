@@ -86,4 +86,58 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(path.components(separatedBy: "/Library/Containers/").count, 2, path)
         XCTAssertFalse(path.contains("/Group Containers/"), path)
     }
+
+    /// A state file written before volume (or the dial) existed must still
+    /// load rather than failing to decode and resetting the widget to idle.
+    func testLegacyFileWithoutVolumeOrDialDecodesWithDefaults() throws {
+        try writeJSON("""
+        {"currentStation":"nts2","isPlaying":false,"statusText":"Paused","updatedAt":0,"nts1NowTitle":"Show One"}
+        """)
+
+        let state = SharedPlayerStateFileStore(fileURL: fileURL).load()
+
+        XCTAssertEqual(state.currentStation, .nts2)
+        XCTAssertEqual(state.statusText, "Paused")
+        XCTAssertEqual(state.nts1NowTitle, "Show One")
+        XCTAssertEqual(state.volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
+        XCTAssertEqual(state.dialedMixtape, .poolside)
+    }
+
+    func testOutOfRangeVolumeIsClampedOnDecode() throws {
+        try writeJSON("""
+        {"isPlaying":false,"statusText":"Paused","updatedAt":0,"volume":3.5,"dialedMixtape":"sweat"}
+        """)
+        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().dialedMixtape, .sweat)
+
+        try writeJSON("""
+        {"isPlaying":false,"statusText":"Paused","updatedAt":0,"volume":-2}
+        """)
+        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 0.0, accuracy: 0.0001)
+    }
+
+    func testVolumeRoundTripsThroughAFreshStoreInstance() {
+        var written = SharedPlayerState.idle()
+        written.volume = 0.3
+
+        SharedPlayerStateFileStore(fileURL: fileURL).save(written)
+
+        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 0.3, accuracy: 0.0001)
+    }
+
+    func testClampedVolume() {
+        XCTAssertEqual(SharedPlayerState.clampedVolume(0.42), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(SharedPlayerState.clampedVolume(-0.1), 0.0)
+        XCTAssertEqual(SharedPlayerState.clampedVolume(1.7), 1.0)
+        XCTAssertEqual(SharedPlayerState.clampedVolume(.nan), SharedPlayerState.defaultVolume, accuracy: 0.0001)
+        XCTAssertEqual(SharedPlayerState.idle().volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
+    }
+
+    private func writeJSON(_ json: String) throws {
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(json.utf8).write(to: fileURL)
+    }
 }
