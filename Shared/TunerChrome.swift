@@ -35,7 +35,7 @@ enum LiveLane: Int, CaseIterable, Sendable {
     }
 }
 
-/// What one lane shows: the channel's current show, or a fallback when
+/// What one lane shows: the channel's current show, or a muted fallback when
 /// its title is missing. Never a mixtape name.
 struct LiveLaneItem: Equatable, Sendable {
     static let fallbackTitle = "Live radio"
@@ -46,6 +46,7 @@ struct LiveLaneItem: Equatable, Sendable {
     let detail: String?
     let isActive: Bool
     let isFault: Bool
+    let isFallbackTitle: Bool
 
     var station: Station { lane.station }
 
@@ -69,7 +70,8 @@ struct LiveLaneItem: Equatable, Sendable {
             title: title.isEmpty ? fallbackTitle : title,
             detail: detail,
             isActive: snapshot.isActive(station),
-            isFault: isFault
+            isFault: isFault,
+            isFallbackTitle: title.isEmpty
         )
     }
 }
@@ -195,7 +197,7 @@ enum TunerFont {
 
     static func font(size: CGFloat) -> Font {
         precondition(ensureRegistered(), "Missing bundled font: \(postScriptName)")
-        return .custom(postScriptName, size: size)
+        return .custom(postScriptName, fixedSize: size)
     }
 
     static func nsFont(size: CGFloat) -> NSFont {
@@ -1086,14 +1088,14 @@ private struct LiveLaneRow: View {
                 VStack(alignment: .leading, spacing: isLarge ? 2.5 : 2.0) {
                     Text(verbatim: item.title)
                         .font(TunerFont.font(size: layout.titleFontSize))
-                        .foregroundStyle(Theme.ink)
+                        .foregroundStyle(item.isFallbackTitle ? Theme.muted : Theme.ink)
                         .lineLimit(item.detail == nil ? 2 : 1)
                         .truncationMode(.tail)
 
                     if let detail = item.detail {
                         Text(verbatim: detail)
                             .font(TunerFont.font(size: layout.detailFontSize))
-                            .foregroundStyle(item.isFault ? Theme.readoutFault : Theme.muted)
+                            .foregroundStyle(item.isFault ? Theme.Hardware.ledFault : Theme.muted)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }

@@ -425,11 +425,12 @@ final class LiveReadoutTests: XCTestCase {
         }
     }
 
-    func testMissingOrBlankTitleFallsBackToLiveRadio() {
+    func testMissingOrBlankTitleFallsBackToMutedLiveRadio() {
         let snapshot = TunerSnapshot.from(state(.islandTime, playing: true, status: "Playing Island Time", nts1: "   ", nts2: nil))
         for lane in LiveLane.allCases {
             let item = snapshot.laneItem(for: lane)
             XCTAssertEqual(item.title, LiveLaneItem.fallbackTitle)
+            XCTAssertTrue(item.isFallbackTitle)
         }
         let withLocation = snapshot.laneItem(for: .nts1)
         XCTAssertEqual(withLocation.detail, "London")
@@ -437,6 +438,7 @@ final class LiveReadoutTests: XCTestCase {
         XCTAssertNil(withoutDetail.detail)
         let titled = TunerSnapshot.from(state(.nts1, playing: true, status: "Playing NTS 1", nts1: "  Show  "))
         XCTAssertEqual(titled.laneItem(for: .nts1).title, "Show")
+        XCTAssertFalse(titled.laneItem(for: .nts1).isFallbackTitle)
     }
 
     func testReadoutNeverShowsAMixtapeName() {
