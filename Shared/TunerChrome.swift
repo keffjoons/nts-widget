@@ -374,8 +374,7 @@ struct FaceplateLayout {
 
     // Icon & control sizing
 
-    var airplayWellSize: CGFloat { family == .systemLarge ? 23 : 21 }
-    var airplayIconSize: CGFloat { family == .systemLarge ? 11.5 : 10.5 }
+    var airplayIconSize: CGFloat { family == .systemLarge ? 14 : 12.5 }
 
     // Dial unit (dial-local)
 
@@ -748,7 +747,6 @@ private struct DialUnit: View {
 
             AirPlayKey(
                 actions: actions,
-                wellSize: layout.airplayWellSize,
                 iconSize: layout.airplayIconSize,
                 side: FaceplateLayout.airplayButtonSide
             )
@@ -771,64 +769,19 @@ private struct DialUnit: View {
     }
 }
 
-/// Recessed circular AirPlay control milled into the bottom-right corner of
-/// the dial plate, using the same monochrome silkscreen tone as the ring.
+/// A silkscreened AirPlay glyph in the bottom-right corner of the dial plate.
 private struct AirPlayKey: View {
     let actions: TunerActions
-    let wellSize: CGFloat
     let iconSize: CGFloat
     let side: CGFloat
 
     var body: some View {
         ActionLink(actions: actions, destination: actions.airplay) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Theme.Hardware.socket, Theme.Hardware.obsidian],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        Circle().strokeBorder(
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.85), Color.white.opacity(0.11)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.75
-                        )
-                    )
-                    .frame(width: wellSize, height: wellSize)
-
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Theme.Hardware.dialFaceShade, Theme.Hardware.obsidianLit.opacity(0.88)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        Circle().strokeBorder(
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.42), Color.white.opacity(0.08)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.5
-                        )
-                    )
-                    .frame(width: wellSize - 2.5, height: wellSize - 2.5)
-
-                Image(systemName: "airplayaudio")
-                    .font(.system(size: iconSize, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
-                    .offset(y: -0.25)
-            }
-            .frame(width: side, height: side)
-            .contentShape(Circle())
+            Image(systemName: "airplayaudio")
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundStyle(Color.white.opacity(Theme.Hardware.silkscreenIdle))
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Choose AirPlay output")
     }

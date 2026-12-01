@@ -179,13 +179,13 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(large.dialFrame.maxX, large.size.width)
     }
 
-    func testIconsAndRecessedAirPlayFitFaceplateGeometry() {
+    func testIconsAndFlatAirPlayFitFaceplateGeometry() {
         XCTAssertGreaterThanOrEqual(medium.mixtapeIconSize, 14.5)
         XCTAssertGreaterThanOrEqual(large.mixtapeIconSize, 19.5)
-        XCTAssertLessThanOrEqual(medium.airplayWellSize, FaceplateLayout.airplayButtonSide)
-        XCTAssertLessThanOrEqual(large.airplayWellSize, FaceplateLayout.airplayButtonSide)
-        XCTAssertLessThan(medium.airplayIconSize, medium.airplayWellSize - 6)
-        XCTAssertLessThan(large.airplayIconSize, large.airplayWellSize - 6)
+        XCTAssertLessThan(medium.airplayIconSize, large.airplayIconSize)
+        let maximumIconSize = FaceplateLayout.airplayButtonSide - 8
+        XCTAssertLessThanOrEqual(medium.airplayIconSize, maximumIconSize)
+        XCTAssertLessThanOrEqual(large.airplayIconSize, maximumIconSize)
     }
 
     func testChannelButtonsAreCenteredAndClearOfTheirLEDs() {
