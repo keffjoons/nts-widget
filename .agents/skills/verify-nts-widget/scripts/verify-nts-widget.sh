@@ -417,7 +417,14 @@ cmd_render() {
         || die "$family marquee loop is not seamless: progress 0 and 1 frames differ"
       cmp -s "$motion_dir/$family-marquee-rtl-000.png" "$motion_dir/$family-marquee-rtl-050.png" \
         && die "$family marquee does not move: progress 0 and 0.5 frames are identical"
-      frames="$(awk -v gif="$motion_dir/$family-marquee-rtl.gif" '$1 == "wrote" && $2 == gif { gsub(/[()]/, "", $3); print $3 }' "$render_log")"
+      # Match the renderer's whole "wrote <path> (<n> frames)" line by prefix, so
+      # a path containing spaces is never split into fields. ENVIRON, unlike
+      # awk -v, does not interpret backslashes in the path.
+      frames="$(GIF_LINE_PREFIX="wrote $motion_dir/$family-marquee-rtl.gif (" awk '
+        index($0, ENVIRON["GIF_LINE_PREFIX"]) == 1 {
+          rest = substr($0, length(ENVIRON["GIF_LINE_PREFIX"]) + 1)
+          if (rest ~ /^[0-9]+ frames\)$/) { sub(/ frames\)$/, "", rest); print rest }
+        }' "$render_log")"
       [[ "$frames" =~ ^[0-9]+$ && "$frames" -ge 8 ]] || die "$family-marquee-rtl.gif has '${frames:-no}' frames (need >= 8)"
       echo "$family marquee: seamless loop, $frames GIF frames"
     done
@@ -429,7 +436,7 @@ cmd_render() {
 }
 
 # Fail unless <dir> holds exactly the expected files, each non-empty and of
-# the expected pixel size. Appends one manifest line per file.
+# the expected pixel size. Appends one tab-delimited manifest line per file.
 validate_image_set() {
   local dir="$1" layout="$2" manifest="$3"
   shift 3
@@ -440,12 +447,13 @@ validate_image_set() {
     path="$dir/$name"
     [[ -s "$path" ]] || die "missing or empty image: $path"
     bytes="$(stat -f %z "$path")"
-    act_w="$(sips -g pixelWidth "$path" | awk '/pixelWidth:/ { print $2 }')"
-    act_h="$(sips -g pixelHeight "$path" | awk '/pixelHeight:/ { print $2 }')"
+    act_w="$(sips -g pixelWidth "$path" | awk '$1 == "pixelWidth:" { print $2 }')"
+    act_h="$(sips -g pixelHeight "$path" | awk '$1 == "pixelHeight:" { print $2 }')"
     if [[ "$act_w" != "$exp_w" || "$act_h" != "$exp_h" ]]; then
       die "unexpected dimensions for $path: got ${act_w}x${act_h}, expected ${exp_w}x${exp_h}"
     fi
-    printf '%s %sx%s %s bytes\n' "$path" "$act_w" "$act_h" "$bytes" >> "$manifest"
+    # Tab-delimited so a path containing spaces stays one field.
+    printf '%s\t%sx%s\t%s bytes\n' "$path" "$act_w" "$act_h" "$bytes" >> "$manifest"
   done
 
   for path in "$dir"/*; do
