@@ -43,6 +43,8 @@
 		A1B2C3D4E5F6000000000B81 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000009D /* Theme.swift */; };
 		A1B2C3D4E5F6000000000B82 /* TunerChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000009E /* TunerChrome.swift */; };
 		A1B2C3D4E5F6000000000B83 /* TunerChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000009E /* TunerChrome.swift */; };
+		A1B2C3D4E5F6000000000B84 /* NTSWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000009F /* NTSWidgetEntry.swift */; };
+		A1B2C3D4E5F6000000000B85 /* NTSWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000009F /* NTSWidgetEntry.swift */; };
 		A1B2C3D4E5F6000000000B41 /* StationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000A0 /* StationTests.swift */; };
 		A1B2C3D4E5F6000000000B42 /* RadioPlayerServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000A1 /* RadioPlayerServiceTests.swift */; };
 		A1B2C3D4E5F6000000000B43 /* IntentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000A2 /* IntentTests.swift */; };
@@ -122,6 +124,7 @@
 		A1B2C3D4E5F600000000009C /* FirstLineCenterAlignment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstLineCenterAlignment.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000009D /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000009E /* TunerChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunerChrome.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000009F /* NTSWidgetEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NTSWidgetEntry.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000A0 /* StationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StationTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000A1 /* RadioPlayerServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioPlayerServiceTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000A2 /* IntentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentTests.swift; sourceTree = "<group>"; };
@@ -224,6 +227,7 @@
 				A1B2C3D4E5F600000000009C /* FirstLineCenterAlignment.swift */,
 				A1B2C3D4E5F600000000009D /* Theme.swift */,
 				A1B2C3D4E5F600000000009E /* TunerChrome.swift */,
+				A1B2C3D4E5F600000000009F /* NTSWidgetEntry.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -406,6 +410,7 @@
 				A1B2C3D4E5F6000000000B65 /* FirstLineCenterAlignment.swift in Sources */,
 				A1B2C3D4E5F6000000000B80 /* Theme.swift in Sources */,
 				A1B2C3D4E5F6000000000B82 /* TunerChrome.swift in Sources */,
+				A1B2C3D4E5F6000000000B84 /* NTSWidgetEntry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -430,6 +435,7 @@
 				A1B2C3D4E5F6000000000B66 /* FirstLineCenterAlignment.swift in Sources */,
 				A1B2C3D4E5F6000000000B81 /* Theme.swift in Sources */,
 				A1B2C3D4E5F6000000000B83 /* TunerChrome.swift in Sources */,
+				A1B2C3D4E5F6000000000B85 /* NTSWidgetEntry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

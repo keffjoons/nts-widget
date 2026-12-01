@@ -37,7 +37,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Widget Tuner layout](./widget-tuner-layout.md) covers medium and large renders for the `hardware` and `two-lane` faceplate layouts, plus the `two-lane` marquee motion frames.
+- [Widget Tuner layout](./widget-tuner-layout.md) covers medium and large renders for the `hardware` and `two-lane` faceplate layouts.
 - [Playback and station switching](./playback-and-station-switching.md) covers NTS 1 and NTS 2 live playback, 16 mixtapes, pause and resume, cold-launch autoplay prevention, and offline error recovery.
 - [Widget URL actions and state sync](./widget-url-actions-and-state-sync.md) covers `ntsradio://` link encoding, host-only playback enforcement, entitlements, and cross-process state file round-trips.
 - [Live metadata and alignment](./live-metadata-and-alignment.md) covers HTML entity decoding for NTS show titles, cache bypass for live metadata requests, and first-line cap-midpoint symbol alignment.

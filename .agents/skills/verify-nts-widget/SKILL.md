@@ -94,7 +94,7 @@ Build and run the renderer for the current checkout:
 
 See `features/README.md` for per-feature recipes covering layout, playback transitions, URL routing and state sync, and live metadata decoding.
 
-`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveLane` selects the `two-lane` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. For `two-lane` it also passes `--motion-dir "$OUT_DIR/motion"` and validates the marquee frames and GIFs. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` or `motion/` already holds files, when any expected file is missing, empty, the wrong size, or joined by an unexpected file, when a marquee's progress `0` and `1` frames differ (the loop would not be seamless), when its `0` and `0.5` frames match (it would not move), or when the renderer reports a marquee GIF frame count other than 32. `scripts/render-preview.swift` is the older standalone renderer and is not used.
+`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources so the PNGs come from the extension's `TunerWidgetView`. It selects the expected PNG set from `Shared/TunerChrome.swift`. The `enum LiveLane` declaration selects `two-lane`, and `var usesContainerShape` selects `hardware` on older checkouts. The command fails for an unknown layout, a failed compile or render, an existing preview set, or any missing, empty, unexpected, or incorrectly sized preview file.
 
 ## Evidence
 
@@ -107,7 +107,7 @@ A complete `run` produces these artifacts inside `$OUT_DIR`:
 - `test-results.xcresult` holds the Xcode result bundle for the test run.
 - `build-preview.log` records the renderer and compiler output.
 - `render-preview.log` records the PNG paths and pixel sizes printed by the renderer.
-- `previews/manifest.txt` names the layout, then lists every rendered PNG (and, for `two-lane`, every `motion/` frame and GIF) with verified byte size and `sips` pixel dimensions.
+- `previews/manifest.txt` names the layout, then lists every rendered PNG with verified byte size and `sips` pixel dimensions.
 - `alignment/align-*.png` holds copies of alignment probe PNGs emitted by `FirstLineCenterAlignmentTests`.
 
 The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces six PNGs:
@@ -122,13 +122,13 @@ The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces s
 The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1 over NTS 2) produces 16 PNGs. Medium files measure `688x328` and large files `688x688`, matching the macOS 26 desktop sizes at 2x with a 28 pt continuous outer radius:
 
 - `01`–`05` and `10`–`14` show medium and large with NTS 1 playing, NTS 2 playing, Island Time playing, Island Time paused, and idle. Both lanes show their live titles in every one, and no mixtape name appears.
-- `06-medium-short-titles.png` shows two titles that fit, so neither slides.
-- `07-medium-long-and-missing.png` and `15-large-long-and-missing.png` show an overflowing NTS 1 title at the start of its loop and a muted `Live radio` fallback on NTS 2.
-- `08-medium-reduce-motion.png` shows the overflowing title still and tail-truncated under Reduce Motion.
+- `06-medium-short-titles.png` shows a centered title by itself on NTS 1 and a title with a location underneath on NTS 2.
+- `07-medium-long-and-missing.png` and `15-large-long-and-missing.png` show a truncated NTS 1 title above its detail and a `Live radio` fallback on NTS 2.
+- `08-medium-long-title-no-detail.png` shows a long title wrapping and truncating on its second line.
 - `09-medium-mixtape-connecting.png` shows a mixtape connecting.
 - `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
 
-It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing text, the timeline schedules 31 entries spanning 60 s on the wall-clock 2 s grid, with a three-entry slice while connecting. The renderer checks the 32 s epoch wrap for identical pixels and the connecting slice for three distinct frames. Real desktop frame pacing and reload acceptance require an installed-widget check.
+Both sizes use a static title and optional detail. Medium uses 8 pt titles and 7 pt details in Departure Mono. Large keeps 11 pt titles and 9 pt details. The timeline contains one entry dated now with a refresh policy of 15 minutes. Host state changes can still request a reload.
 
 Proof standards:
 
