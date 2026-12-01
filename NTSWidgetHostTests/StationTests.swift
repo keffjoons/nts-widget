@@ -121,7 +121,7 @@ final class FaceplateLayoutTests: XCTestCase {
     private let large = FaceplateLayout(widgetSize: CGSize(width: 338, height: 354), family: .systemLarge)
 
     func testLargeFaceplateIsTheTopOfTheWidget() {
-        XCTAssertEqual(large.size, CGSize(width: 338, height: 218))
+        XCTAssertEqual(large.size, CGSize(width: 338, height: 250))
         XCTAssertEqual(medium.size, CGSize(width: 338, height: 148))
     }
 
@@ -130,6 +130,23 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(large.plateWidth, large.size.width)
         XCTAssertEqual(medium.dialFrame.maxX, medium.size.width)
         XCTAssertEqual(large.dialFrame.maxX, large.size.width)
+    }
+
+    func testIconsAreLargerThanPreviousBaseline() {
+        XCTAssertGreaterThanOrEqual(medium.mixtapeIconSize, 14.5)
+        XCTAssertGreaterThanOrEqual(large.mixtapeIconSize, 19.5)
+        XCTAssertGreaterThan(medium.channelBadgeSize, 12)
+        XCTAssertGreaterThan(large.channelBadgeSize, 15)
+        XCTAssertGreaterThan(medium.airplayIconSize, 12)
+        XCTAssertGreaterThan(large.airplayIconSize, 12)
+    }
+
+    func testMediumTickerFitsInsideLeftPanelBelowButtons() {
+        XCTAssertEqual(medium.mediumTickerFrame.minX, 0)
+        XCTAssertEqual(medium.mediumTickerFrame.width, medium.leftWidth)
+        XCTAssertGreaterThan(medium.mediumTickerFrame.height, 40)
+        XCTAssertLessThanOrEqual(medium.mediumTickerFrame.maxY, medium.size.height)
+        XCTAssertFalse(medium.mediumTickerFrame.intersects(medium.dialFrame))
     }
 
     /// Sweeps widths around the real widget sizes to ensure the bottom-right
@@ -146,10 +163,12 @@ final class FaceplateLayoutTests: XCTestCase {
             let airplay = layout.airplayButtonFrame
             XCTAssertTrue(layout.dialFrame.contains(airplay), "\(name) AirPlay button outside dialFrame: \(airplay)")
             for (position, key) in keys.enumerated() {
+                XCTAssertTrue(layout.dialFrame.contains(key), "\(name) key \(position) outside dialFrame: \(key)")
                 XCTAssertFalse(airplay.intersects(key), "\(name) AirPlay button overlaps key \(position): \(airplay) vs \(key)")
             }
         }
     }
+
     /// Overlapping glyph `Link`s steal each other's taps, so every pair of the
     /// 16 medium targets must be disjoint at any plausible width.
     func testMediumMixtapeKeysArePairwiseDisjoint() {
@@ -170,5 +189,77 @@ final class FaceplateLayoutTests: XCTestCase {
 
     func testLargeMixtapeKeysKeepTheirFullSize() {
         XCTAssertEqual(large.mixtapeKeySide, large.mixtapeIconSize + 8)
+    }
+}
+
+final class NowPlayingTickerTests: XCTestCase {
+    func testTickerUsesRealMetadataAndFallsBackWhenMissingOrBlank() {
+        var state = SharedPlayerState.idle()
+        state.currentStation = .poolside
+        state.isPlaying = true
+        state.statusText = "Playing Poolside"
+        state.nts1NowTitle = "  Soup To Nuts w/ babyschön  "
+        state.nts2NowTitle = "   "
+
+        let snapshot = TunerSnapshot.from(state)
+        let item1 = snapshot.tickerItem(for: .nts1)
+        let item2 = snapshot.tickerItem(for: .nts2)
+
+        XCTAssertEqual(item1.station, .nts1)
+        XCTAssertEqual(item1.title, "Soup To Nuts w/ babyschön")
+        XCTAssertFalse(item1.isFallbackTitle)
+        XCTAssertFalse(item1.isActive, "live channel LED stays off while a mixtape plays")
+
+        XCTAssertEqual(item2.station, .nts2)
+        XCTAssertEqual(item2.title, NowPlayingTickerItem.fallbackTitle)
+        XCTAssertTrue(item2.isFallbackTitle)
+        XCTAssertFalse(item2.isActive)
+    }
+
+    func testTickerActiveAndFaultFlagsTrackMatchingStationOnly() {
+        var state = SharedPlayerState.idle()
+        state.currentStation = .nts1
+        state.isPlaying = true
+        state.statusText = "Playing NTS 1"
+        state.nts1NowTitle = "Show 1"
+        state.nts2NowTitle = "Show 2"
+
+        let playing = TunerSnapshot.from(state)
+        XCTAssertTrue(playing.tickerItem(for: .nts1).isActive)
+        XCTAssertFalse(playing.tickerItem(for: .nts2).isActive)
+
+        state.isPlaying = false
+        state.statusText = "Unavailable"
+        state.lastError = "Network down"
+        let failed = TunerSnapshot.from(state)
+        XCTAssertTrue(failed.tickerItem(for: .nts1).isFault)
+        XCTAssertFalse(failed.tickerItem(for: .nts2).isFault)
+    }
+
+    func testScheduleRotatesBetweenBothStationsIndependentOfActiveStream() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        var mixtapeState = SharedPlayerState.idle()
+        mixtapeState.currentStation = .islandTime
+        mixtapeState.isPlaying = true
+        mixtapeState.statusText = "Playing Island Time"
+
+        let mixtapeSteps = NowPlayingTickerSchedule.steps(startingAt: start, state: mixtapeState)
+        XCTAssertEqual(mixtapeSteps.count, 60)
+        XCTAssertEqual(mixtapeSteps[0].channel, .nts1)
+        XCTAssertEqual(mixtapeSteps[1].channel, .nts2)
+        XCTAssertEqual(mixtapeSteps[2].channel, .nts1)
+        XCTAssertEqual(mixtapeSteps[1].date.timeIntervalSince(mixtapeSteps[0].date), NowPlayingTickerSchedule.dwellInterval)
+        XCTAssertEqual(Set(mixtapeSteps.map(\.channel)), Set(LiveTickerChannel.allCases))
+
+        var nts2State = SharedPlayerState.idle()
+        nts2State.currentStation = .nts2
+        nts2State.isPlaying = true
+        nts2State.statusText = "Playing NTS 2"
+
+        let nts2Steps = NowPlayingTickerSchedule.steps(startingAt: start, state: nts2State)
+        XCTAssertEqual(nts2Steps[0].channel, .nts2)
+        XCTAssertEqual(nts2Steps[1].channel, .nts1)
+        XCTAssertEqual(nts2Steps[2].channel, .nts2)
     }
 }
