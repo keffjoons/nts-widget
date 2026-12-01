@@ -74,6 +74,13 @@ final class WidgetActionTests: XCTestCase {
         XCTAssertEqual(WidgetAction(url: WidgetAction.toggle.url), .toggle)
     }
 
+    func testToggleMixtapeActionRoundTrips() {
+        let action = WidgetAction.toggleMixtape
+        XCTAssertEqual(action.url.absoluteString, "ntsradio://mixtape")
+        XCTAssertEqual(WidgetAction(url: action.url), action)
+        XCTAssertEqual(TunerActions.widget.toggleMixtape, action.url)
+    }
+
     /// The scheme is declared in NTSWidgetHost/Info.plist; if these drift, taps
     /// stop reaching the app and the widget silently does nothing.
     func testURLsUseTheDeclaredScheme() {
@@ -139,6 +146,41 @@ final class WidgetActionTests: XCTestCase {
 
 @MainActor
 final class WidgetActionURLHandlerTests: XCTestCase {
+    func testMixtapeLinkTargetsTheDialedStationAndPlaysTheCapCue() async {
+        let cases: [(String, Station?, Bool, Station, Station, HardwareSoundCue)] = [
+            ("NTS 1 playing", .nts1, true, .islandTime, .islandTime, .capPlay),
+            ("NTS 2 paused", .nts2, false, .islandTime, .islandTime, .capPlay),
+            ("Idle", nil, false, .islandTime, .islandTime, .capPlay),
+            ("Dialed mixtape paused", .islandTime, false, .islandTime, .islandTime, .capPlay),
+            ("Dialed mixtape playing", .islandTime, true, .islandTime, .islandTime, .capPause),
+            ("Live station stored as mixtape", .nts2, true, .nts2, .poolside, .capPlay),
+        ]
+
+        for (name, station, isPlaying, dialedMixtape, expectedStation, cue) in cases {
+            var state = SharedPlayerState.idle()
+            state.currentStation = station
+            state.isPlaying = isPlaying
+            state.dialedMixtape = dialedMixtape
+            let controller = MockPlaybackController(initialState: state)
+            let sounds = RecordingSounds()
+            let handler = WidgetActionURLHandler(
+                controller: { controller },
+                soundEffects: sounds,
+                currentState: { controller.currentState() }
+            )
+
+            let playback = handler.perform(.toggleMixtape)
+            XCTAssertEqual(sounds.events, [.play(cue)], name)
+            XCTAssertTrue(controller.playedStations.isEmpty, name)
+
+            await playback.value
+
+            XCTAssertEqual(controller.playedStations, [expectedStation], name)
+            XCTAssertEqual(controller.toggleCallCount, 0, name)
+            XCTAssertEqual(sounds.events, [.play(cue)], name)
+        }
+    }
+
     func testAirPlayLinkInvokesPresenter() async {
         let controller = MockPlaybackController()
         var airplayCalls = 0

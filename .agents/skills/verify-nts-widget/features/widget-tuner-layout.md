@@ -6,7 +6,7 @@ The medium and large macOS widgets show NTS 1, NTS 2, and the 16-station mixtape
 
 - `layout-medium-live` fits the controls and channel readout inside `systemMedium` (`344x164` pt, `688x328` px at 2x for `two-lane`).
 - `layout-large-live` fits the full dial and channel readouts inside `systemLarge` (`344x344` pt, `688x688` px at 2x for `two-lane`).
-- `layout-mixtape-dial` highlights the active mixtape in both layouts.
+- `layout-mixtape-dial` highlights the active mixtape in both layouts. The dial cap plays or pauses the selected mixtape.
 - `layout-hardware-sheet-music-and-pause` covers the large `hardware` widget with Sheet Music active and the medium widget with a mixtape paused.
 - `layout-two-lane-states` covers playback, pause, connecting, idle, failure, and both short and long titles with and without metadata.
 
@@ -26,7 +26,7 @@ Preconditions:
 - **Render the current layout.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh render --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR"`. Expect exit code `0`. Check the first line of `$OUT_DIR/previews/manifest.txt` for the layout, then six PNGs for `hardware` or 16 PNGs for `two-lane`. For `two-lane`, medium measures `688x328` and large `688x688`. The historical `hardware` sizes are `676x296` and `676x708`.
 - **Verify the station catalog.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/StationTests`. Expect all `StationTests` cases to pass.
 - **Inspect the `hardware` previews.** Open every PNG listed in the manifest. Check the active channel indicator, mixtape dial, AirPlay button, rounded rim, and large readout deck. Confirm that `05-large-volume-low.png` highlights the Sheet Music glyph and shows Sheet Music in the readout, and that the paused mixtape indicator is off.
-- **Inspect the `two-lane` previews.** Open every PNG listed in the manifest. Check the clearance around the controls and the concentric readout corners. In each capture, expect the red NTS 1 cue above the bone NTS 2 cue. Check that titles and details are centered vertically in their lanes, that missing titles read `Live radio`, and that the long title in `08-medium-long-title-no-detail.png` wraps and truncates on its second line.
+- **Inspect the `two-lane` previews.** Open every PNG listed in the manifest. Check the clearance around the controls and the concentric readout corners. Expect the red NTS 1 cue above the bone NTS 2 cue, in equal-height rows with a continuous background. Check that titles and details are centered vertically in their lanes, that missing titles read `Live radio`, and that the long title in `08-medium-long-title-no-detail.png` wraps and truncates on its second line.
 - **Verify the lanes and timeline.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/LiveReadoutTests --only NTSWidgetHostTests/FaceplateLayoutTests`. Expect every case to pass.
 - **Clean scratch files.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh cleanup --scratch-dir "$SCRATCH_DIR" --out-dir "$OUT_DIR"`. Scratch artifacts are removed while all PNGs and `$OUT_DIR/previews/manifest.txt` remain on disk.
 

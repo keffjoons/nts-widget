@@ -31,12 +31,14 @@ enum VolumeDirection: String, Equatable {
 enum WidgetAction: Equatable {
     case play(Station)
     case toggle
+    case toggleMixtape
     case airplay
     case adjustVolume(VolumeDirection)
 
     private enum Host: String {
         case play
         case toggle
+        case mixtape = "mixtape"
         case airplay
         case volume
     }
@@ -51,6 +53,8 @@ enum WidgetAction: Equatable {
             components.queryItems = [URLQueryItem(name: "station", value: station.rawValue)]
         case .toggle:
             components.host = Host.toggle.rawValue
+        case .toggleMixtape:
+            components.host = Host.mixtape.rawValue
         case .airplay:
             components.host = Host.airplay.rawValue
         case .adjustVolume(let direction):
@@ -75,6 +79,8 @@ enum WidgetAction: Equatable {
         switch host {
         case .toggle:
             self = .toggle
+        case .mixtape:
+            self = .toggleMixtape
         case .airplay:
             self = .airplay
         case .play:

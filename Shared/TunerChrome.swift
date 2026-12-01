@@ -213,20 +213,18 @@ enum TunerFont {
 struct TunerActions {
     var enabled: Bool
     var play: (Station) -> URL
-    var toggle: URL
+    var toggleMixtape: URL = WidgetAction.toggleMixtape.url
     var airplay: URL
 
     static let none = TunerActions(
         enabled: false,
         play: { WidgetAction.play($0).url },
-        toggle: WidgetAction.toggle.url,
         airplay: WidgetAction.airplay.url
     )
 
     static let widget = TunerActions(
         enabled: true,
         play: { WidgetAction.play($0).url },
-        toggle: WidgetAction.toggle.url,
         airplay: WidgetAction.airplay.url
     )
 }
@@ -469,7 +467,6 @@ struct ChannelModuleLayout {
 /// The recessed readout box and its two lanes.
 struct ReadoutLayout: Equatable {
     static let cueSpacing: CGFloat = 6.5
-    static let dividerHeight: CGFloat = 0.5
 
     let family: WidgetFamily
     /// Widget-space frame of the recessed box.
@@ -494,7 +491,7 @@ struct ReadoutLayout: Equatable {
 
     var rowInset: CGFloat { family == .systemLarge ? 12 : 9 }
     var cueDiameter: CGFloat { family == .systemLarge ? 6.5 : 5.5 }
-    var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
+    var rowHeight: CGFloat { max(0, boxFrame.height / 2) }
     var titleFontSize: CGFloat { family == .systemLarge ? 11 : 8 }
     var detailFontSize: CGFloat { family == .systemLarge ? 9 : 7 }
 
@@ -711,16 +708,15 @@ private struct StatusLED: View {
                 )
                 .frame(width: size + 1.5, height: size + 1.5)
 
-            if isOn || fault {
-                Circle()
-                    .fill(RadialGradient(colors: [Color.white, lit], center: .center, startRadius: 0, endRadius: size / 2))
-                    .frame(width: size, height: size)
-                    .shadow(color: lit.opacity(0.9), radius: size * 0.6)
-                    .shadow(color: lit.opacity(0.45), radius: size * 1.4)
-            }
+            Circle()
+                .fill(RadialGradient(colors: [Color.white, lit], center: .center, startRadius: 0, endRadius: size / 2))
+                .frame(width: size, height: size)
+                .shadow(color: lit.opacity(0.9), radius: size * 0.6)
+                .shadow(color: lit.opacity(0.45), radius: size * 1.4)
+                .opacity(isOn || fault ? 1 : 0)
         }
-        .animation(.easeOut(duration: 0.16), value: isOn)
-        .animation(.easeOut(duration: 0.16), value: fault)
+        .animation(nil, value: isOn)
+        .animation(nil, value: fault)
         .accessibilityHidden(true)
     }
 }
@@ -805,8 +801,8 @@ private struct MixtapeKey: View {
                 .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(Color.white.opacity(isDialed ? 1 : Theme.Hardware.silkscreenIdle))
                 .shadow(color: .white.opacity(glows ? 0.75 : 0), radius: glows ? 3 : 0)
-                .animation(.easeOut(duration: 0.16), value: isDialed)
-                .animation(.easeOut(duration: 0.16), value: glows)
+                .animation(nil, value: isDialed)
+                .animation(nil, value: glows)
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
         }
@@ -902,11 +898,11 @@ private struct JogWheel: View {
                 .animation(turn, value: snapshot.dialStepOffset)
                 .accessibilityHidden(true)
 
-            ActionLink(actions: actions, destination: actions.toggle) {
+            ActionLink(actions: actions, destination: actions.toggleMixtape) {
                 SilverCap(diameter: cap)
                     .contentShape(Circle())
             }
-            .accessibilityLabel(snapshot.isOn ? "Pause" : "Play")
+            .accessibilityLabel(snapshot.mixtapeIsOn ? "Pause \(snapshot.dialedMixtape.displayName)" : "Play \(snapshot.dialedMixtape.displayName)")
         }
         .frame(width: diameter + 5, height: diameter + 5)
         .accessibilityElement(children: .contain)
@@ -998,9 +994,6 @@ private struct LiveReadout: View {
         VStack(spacing: 0) {
             LiveLaneRow(item: snapshot.laneItem(for: .nts1), actions: actions, layout: layout)
                 .frame(height: layout.rowHeight)
-            Rectangle()
-                .fill(Color.black.opacity(0.6))
-                .frame(height: ReadoutLayout.dividerHeight)
             LiveLaneRow(item: snapshot.laneItem(for: .nts2), actions: actions, layout: layout)
                 .frame(height: layout.rowHeight)
         }

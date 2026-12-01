@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A native macOS app (`NTSWidgetHost`) plus WidgetKit extension (`NTSWidgetExtension`) that plays the NTS 1 / NTS 2 live streams and the 16 NTS mixtapes from a desktop widget styled as the Atonemo x NTS hardware player. macOS 14+. Unofficial fan project.
 
-**Scope is deliberately locked:** two widget families (`systemMedium`, `systemLarge`), the two live channels plus the 16 mixtapes on the dial ring, play/pause on the dial cap, and a per-app AirPlay output picker in the bottom-right corner. No search, no menu bar UI, no other widget sizes. Don't expand this without being asked. See `docs/atonemo-redesign-2026-11-29/TRACKER.md` for the redesign.
+**Scope is deliberately locked:** two widget families (`systemMedium`, `systemLarge`), the two live channels plus the 16 mixtapes on the dial ring, play/pause for the dialed mixtape on the dial cap, and a per-app AirPlay output picker in the bottom-right corner. No search, no menu bar UI, no other widget sizes. Don't expand this without being asked. See `docs/atonemo-redesign-2026-11-29/TRACKER.md` for the redesign.
 
 ## Commands
 

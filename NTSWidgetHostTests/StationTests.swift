@@ -269,7 +269,7 @@ final class FaceplateLayoutTests: XCTestCase {
         let size = CGSize(width: 344, height: 164)
         let mediumReadout = ReadoutLayout(widgetSize: size, family: .systemMedium)
         let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
-        XCTAssertEqual(mediumReadout.rowHeight, 32.375)
+        XCTAssertEqual(mediumReadout.rowHeight, 32.625)
         XCTAssertEqual(mediumReadout.boxFrame.height, 65.25)
         XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
         XCTAssertEqual(mediumReadout.cueDiameter, 5.5)
@@ -282,11 +282,7 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(mediumReadout.detailFontSize, 7)
         XCTAssertEqual(largeReadout.titleFontSize, 11)
         XCTAssertEqual(largeReadout.detailFontSize, 9)
-        XCTAssertEqual(
-            2 * mediumReadout.rowHeight + ReadoutLayout.dividerHeight,
-            mediumReadout.boxFrame.height,
-            accuracy: 0.001
-        )
+        XCTAssertEqual(2 * mediumReadout.rowHeight, mediumReadout.boxFrame.height)
     }
 
     /// Sweeps widths around the real widget sizes to ensure the bottom-right
