@@ -31,7 +31,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(engine.loadedURLs.last, Station.nts1.streamURL)
         XCTAssertEqual(engine.playCallCount, 1)
         XCTAssertEqual(reloader.reloadCallCount, 1)
-        XCTAssertEqual(sounds.events, [.start])
+        XCTAssertEqual(sounds.events, [.stopDial, .start])
 
         await simulateAndDrain(engine, .playing)
 
@@ -39,7 +39,11 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertTrue(sut.currentState().isPlaying)
         XCTAssertEqual(sut.currentState().statusText, "Playing NTS 1")
         XCTAssertEqual(reloader.reloadCallCount, 2)
-        XCTAssertEqual(sounds.events, [.start, .stop(playLock: true)])
+        XCTAssertEqual(sounds.events, [.stopDial, .start, .stop(playLock: true)])
+
+        await simulateAndDrain(engine, .playing)
+        XCTAssertEqual(sounds.events, [.stopDial, .start, .stop(playLock: true)])
+        XCTAssertEqual(reloader.reloadCallCount, 2)
 
         await simulateAndDrain(engine, .connecting)
         XCTAssertEqual(sounds.events.last, .start)
@@ -47,7 +51,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(sounds.events.last, .stop(playLock: true))
         await simulateAndDrain(engine, .connecting)
         await simulateAndDrain(engine, .failed("No signal"))
-        XCTAssertEqual(sounds.events.suffix(2), [.start, .stop(playLock: false)])
+        XCTAssertEqual(sounds.events.suffix(3), [.start, .stopDial, .stop(playLock: false)])
     }
 
     @MainActor
@@ -81,76 +85,82 @@ final class RadioPlayerServiceTests: XCTestCase {
         let store = InMemorySharedPlayerStateStore(initialState: .idle())
         let reloader = MockWidgetReloader()
         let sounds = RecordingSounds()
-        let sleeper = ManualSleeper()
         let sut = RadioPlayerService(
             engine: engine,
             stateStore: store,
             widgetReloader: reloader,
             metadataService: Self.offlineMetadata,
             initialState: .idle(),
-            soundEffects: sounds,
-            marqueeSettleSleep: sleeper.sleep
-        )
-
-        _ = try await sut.play(station: .nts1)
-        let paused = try await sut.togglePlayback()
-
-        XCTAssertFalse(paused.isPlaying)
-        XCTAssertEqual(paused.statusText, "Paused")
-        XCTAssertEqual(paused.currentStation, .nts1)
-        XCTAssertEqual(engine.pauseCallCount, 1)
-        XCTAssertTrue(paused.deferMarquee)
-        XCTAssertTrue(store.load().deferMarquee)
-        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
-        XCTAssertEqual(reloader.reloadCallCount, 2)
-
-        await simulateAndDrain(engine, .paused)
-        await drain(until: { sleeper.isSleeping })
-        XCTAssertEqual(sleeper.requestedWaits, [1.2])
-        XCTAssertTrue(sut.state.deferMarquee)
-        XCTAssertEqual(sounds.events.last, .stop(playLock: false))
-        XCTAssertEqual(reloader.reloadCallCount, 2)
-
-        sleeper.wake()
-        await drain(until: { !sut.state.deferMarquee })
-        XCTAssertFalse(store.load().deferMarquee)
-        XCTAssertFalse(sut.state.isPlaying)
-        XCTAssertEqual(reloader.reloadCallCount, 3)
-    }
-
-    @MainActor
-    func testTappingActiveStationDefersMarqueeUntilSupersededByPlay() async throws {
-        let engine = MockRadioPlaybackEngine()
-        let reloader = MockWidgetReloader()
-        let sounds = RecordingSounds()
-        let sleeper = ManualSleeper()
-        let sut = RadioPlayerService(
-            engine: engine,
-            stateStore: InMemorySharedPlayerStateStore(),
-            widgetReloader: reloader,
-            metadataService: Self.offlineMetadata,
-            initialState: .idle(),
-            soundEffects: sounds,
-            marqueeSettleDelay: 0.5,
-            marqueeSettleSleep: sleeper.sleep
+            soundEffects: sounds
         )
 
         _ = try await sut.play(station: .nts1)
         engine.simulateEngineState(.playing)
         let paused = try await sut.play(station: .nts1)
-        XCTAssertTrue(paused.deferMarquee)
-        await drain(until: { sleeper.isSleeping })
-        XCTAssertEqual(sleeper.requestedWaits, [0.5])
-        // Queued confirmation for the station that was stopped must never lock.
-        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
+        await simulateAndDrain(engine, .paused)
+        await simulateAndDrain(engine, .playing)
 
-        let connecting = try await sut.play(station: .islandTime)
-        XCTAssertFalse(connecting.deferMarquee)
-        XCTAssertEqual(connecting.dialedMixtape, .islandTime)
-        await drain(until: { sleeper.cancelledCount == 1 })
-        XCTAssertEqual(sleeper.cancelledCount, 1)
-        XCTAssertEqual(reloader.reloadCallCount, 3)
-        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false), .start])
+        XCTAssertFalse(paused.isPlaying)
+        XCTAssertEqual(paused.statusText, "Paused")
+        XCTAssertEqual(paused.currentStation, .nts1)
+        XCTAssertEqual(engine.pauseCallCount, 1)
+        XCTAssertFalse(store.load().deferMarquee)
+        XCTAssertFalse(sut.state.isPlaying)
+        XCTAssertEqual(sounds.events, [.stopDial, .start, .stopDial, .stop(playLock: false)])
+        XCTAssertEqual(reloader.reloadCallCount, 2)
+    }
+
+    @MainActor
+    func testMixtapeTurnsPersistAcrossWrapsAndLiveSwitches() async throws {
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore()
+        let sounds = RecordingSounds()
+        let sut = RadioPlayerService(
+            engine: engine,
+            stateStore: store,
+            widgetReloader: MockWidgetReloader(),
+            metadataService: Self.offlineMetadata,
+            soundEffects: sounds
+        )
+
+        func checkDial(_ station: Station, _ offset: Int, _ steps: Int, file: StaticString = #filePath, line: UInt = #line) {
+            let saved = store.load()
+            let snapshot = TunerSnapshot.from(saved)
+            XCTAssertEqual(saved.dialedMixtape, station, file: file, line: line)
+            XCTAssertEqual(saved.dialStepOffset, offset, file: file, line: line)
+            XCTAssertEqual(saved.lastDialTurnSteps, steps, file: file, line: line)
+            XCTAssertEqual(snapshot.dialStepOffset, offset, file: file, line: line)
+            XCTAssertEqual(snapshot.lastDialTurnSteps, steps, file: file, line: line)
+        }
+
+        _ = try await sut.play(station: .fieldRecordings)
+        checkDial(.fieldRecordings, -1, 1)
+        _ = try await sut.play(station: .poolside)
+        checkDial(.poolside, 0, 1)
+        _ = try await sut.play(station: .feelings)
+        checkDial(.feelings, 8, 8)
+        _ = try await sut.play(station: .fieldRecordings)
+        checkDial(.fieldRecordings, 15, 7)
+        _ = try await sut.play(station: .slowFocus)
+        checkDial(.slowFocus, 17, 2)
+        XCTAssertEqual(sounds.events, [
+            .turn(1), .start,
+            .stop(playLock: false), .turn(1), .start,
+            .stop(playLock: false), .turn(8), .start,
+            .stop(playLock: false), .turn(7), .start,
+            .stop(playLock: false), .turn(2), .start,
+        ])
+
+        _ = try await sut.play(station: .nts2)
+        checkDial(.slowFocus, 17, 2)
+        XCTAssertEqual(sounds.events.suffix(3), [.stop(playLock: false), .stopDial, .start])
+        await simulateAndDrain(engine, .playing)
+        XCTAssertEqual(sounds.events.last, .stop(playLock: true))
+        checkDial(.slowFocus, 17, 2)
+
+        _ = try await sut.togglePlayback()
+        XCTAssertEqual(sounds.events.suffix(2), [.stopDial, .stop(playLock: false)])
+        checkDial(.slowFocus, 17, 2)
     }
 
     @MainActor
@@ -255,7 +265,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(failed.currentStation, .nts1)
         // Connecting, then Unavailable — both are meaningful transitions.
         XCTAssertEqual(reloader.reloadCallCount, 2)
-        XCTAssertEqual(sounds.events, [.start, .stop(playLock: false)])
+        XCTAssertEqual(sounds.events, [.stopDial, .start, .stopDial, .stop(playLock: false)])
     }
 
     @MainActor

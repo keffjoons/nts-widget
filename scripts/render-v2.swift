@@ -88,6 +88,8 @@ struct PreviewRenderer {
                 isConnecting: connecting,
                 failed: failed,
                 dialedMixtape: dialed,
+                dialStepOffset: dialed.dialPosition,
+                lastDialTurnSteps: 0,
                 volume: 1.0,
                 nts1: ch1,
                 nts2: ch2
@@ -98,7 +100,7 @@ struct PreviewRenderer {
         let nts2Playing = snapshot(.nts2)
         let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime)
         let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, playing: false)
-        let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, playing: false, connecting: true)
+        let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, connecting: true, ch1: longNTS1)
         let idle = snapshot(nil, playing: false)
         let shortTitles = snapshot(.fieldRecordings, dialed: .fieldRecordings, ch1: shortNTS1, ch2: shortNTS2)
         let longAndMissing = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: longNTS1, ch2: missing)
@@ -133,7 +135,10 @@ struct PreviewRenderer {
             card(.systemMedium, longAndMissing, MarqueePosition(progress: 0.5, reduceMotion: true)),
             "\(outDir)/08-medium-reduce-motion.png"
         )
-        write(card(.systemMedium, mixtapeConnecting), "\(outDir)/09-medium-mixtape-connecting.png")
+        let connectingSchedule = LiveMarqueeSchedule(
+            startingAt: Date(timeIntervalSinceReferenceDate: 31), needsMotion: true, interactive: true
+        )
+        write(card(.systemMedium, mixtapeConnecting, connectingSchedule.steps[0].position), "\(outDir)/09-medium-mixtape-connecting.png")
         write(card(.systemLarge, nts1Playing), "\(outDir)/10-large-nts1-playing.png")
         write(card(.systemLarge, nts2Playing), "\(outDir)/11-large-nts2-playing.png")
         write(card(.systemLarge, mixtapePlaying), "\(outDir)/12-large-mixtape-playing.png")
@@ -146,9 +151,21 @@ struct PreviewRenderer {
         makeDirectory(motionDir)
         // One full right-to-left loop per lane. Progress 1.0 must draw the
         // same pixels as 0.0, which is what makes the loop seamless.
-        let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: longNTS1, ch2: nts2)
+        let connectingFrames = connectingSchedule.steps.map {
+            renderCGImage(card(.systemMedium, mixtapeConnecting, $0.position)).dataProvider?.data
+        }
+        guard connectingFrames.allSatisfy({ $0 != nil }),
+              zip(connectingFrames, connectingFrames.dropFirst()).allSatisfy({ $0 != $1 }) else {
+            fputs("connecting marquee frames must move on each wall-clock step\n", stderr)
+            exit(1)
+        }
+        print("connecting marquee: three advancing frames across an epoch boundary")
+
         for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
-            let first = renderCGImage(card(family, marqueeState, MarqueePosition()))
+            // Keep the separator visible in the midpoint proof for both sizes.
+            let title = family == .systemMedium ? channel("GOD'S WAITING ROOM W/ DAVID", "Belfast") : longNTS1
+            let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: title, ch2: nts2)
+            let first = renderCGImage(card(family, marqueeState, MarqueePosition(burstID: 1)))
             let last = renderCGImage(card(
                 family,
                 marqueeState,

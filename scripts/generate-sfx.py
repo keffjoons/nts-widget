@@ -37,6 +37,7 @@ class Cue:
     target_rms_dbfs: float = -22.0
     peak_limit_ms: float | None = 22.0
     loop: bool = False
+    mastering_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
 
 
 CUES = (
@@ -78,11 +79,12 @@ CUES = (
     ),
     Cue(
         "tuner_lock",
-        "A charming miniature vintage FM analog radio tuning cue in under a third "
-        "of a second: immediate soft filtered micro-swoosh, then a tiny clean warm "
-        "lock-in blip and quick soft decay. Gentle, smooth, no harsh static, "
-        "no clicking, voices, music or room ambience.",
-        0.7, 0.68, 0.30, fade_ms=20, target_rms_dbfs=-25.0, peak_limit_ms=None,
+        "A single dry close-miked electromechanical relay snapping into lock on "
+        "a vintage FM tuner. Immediate crisp metal tick with a short, solid "
+        "low-mid clack and quick damped decay. No repeat, static, beep, "
+        "voices, music or ambience.",
+        0.5, 0.75, 0.22, fade_ms=15, target_rms_dbfs=-19.0, peak_limit_ms=24,
+        mastering_bounds=((-4.5, -1.5), (-22.0, -16.0)),
     ),
     Cue(
         "tuner_loop",
@@ -170,6 +172,20 @@ def levels(samples: array) -> tuple[float, float]:
     return 20 * math.log10(peak), 20 * math.log10(rms)
 
 
+def soften_transient(samples: array, crest_target: float) -> array:
+    # Preserve the relay's attack while bringing its quieter body into range.
+    peak = max(map(abs, samples))
+    original = samples
+    drive = 1.0
+    while drive <= 32:
+        peak_db, rms_db = levels(samples)
+        if peak_db - rms_db <= crest_target:
+            break
+        samples = array("f", (math.tanh(drive * sample / peak) for sample in original))
+        drive *= 1.5
+    return samples
+
+
 def trim(cue: Cue, raw: Path) -> array:
     source = decode(raw, "-af", "highpass=f=30")
     start = max(0, onset_sample(source) - SAMPLE_RATE * 2 // 1000)
@@ -236,6 +252,8 @@ def decode_master(caf_path: Path, scratch: Path) -> array:
 
 def master(cue: Cue, raw: Path, scratch: Path) -> dict:
     samples = crossfade_loop(cue, raw) if cue.loop else trim(cue, raw)
+    if cue.mastering_bounds is not None:
+        samples = soften_transient(samples, crest_target=16.5)
     peak_db, rms_db = levels(samples)
     peak_target = -6.5 if cue.loop else -2.5
     peak_limit = -6.0 if cue.loop else -1.5
@@ -256,7 +274,12 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
     peak_sample = max(range(len(decoded)), key=lambda index: abs(decoded[index]))
     peak_ms = peak_sample * 1000 / SAMPLE_RATE
     duration = len(decoded) / SAMPLE_RATE
+    outside_bounds = False
+    if cue.mastering_bounds is not None:
+        (peak_min, peak_max), (rms_min, rms_max) = cue.mastering_bounds
+        outside_bounds = not (peak_min <= peak_db <= peak_max and rms_min <= rms_db <= rms_max)
     if ((not cue.loop and onset_ms >= 10) or peak_db > peak_limit or rms_db < -35
+            or outside_bounds
             or abs(duration - cue.mastered_seconds) > 0.002
             or (cue.peak_limit_ms is not None and peak_ms >= cue.peak_limit_ms)):
         raise ValueError(

@@ -19,9 +19,16 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     var metadataUpdatedAt: Date? = nil
     /// The mixtape the dial bead sits on. Stays put while a live channel is playing, like Tuner.
     var dialedMixtape: Station = .poolside
+    /// Unwrapped position, so crossing twelve o'clock animates the short way.
+    var dialStepOffset: Int = 0
+    var lastDialTurnSteps: Int = 0
     /// Host player volume, 0...1. Owned by the host; the widget only displays it.
     var volume: Double = SharedPlayerState.defaultVolume
+    /// Kept for compatibility with older shared state files.
     var deferMarquee: Bool = false
+
+    var isConnecting: Bool { isPlaying && statusText.hasPrefix("Connecting") }
+    var dialPosition: Int { dialedMixtape.dialPosition }
 
     static let defaultVolume = 1.0
 
@@ -140,6 +147,8 @@ extension SharedPlayerState {
         nts2NextStart = try c.decodeIfPresent(Date.self, forKey: .nts2NextStart)
         metadataUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .metadataUpdatedAt)
         dialedMixtape = try c.decodeIfPresent(Station.self, forKey: .dialedMixtape) ?? .poolside
+        dialStepOffset = try c.decodeIfPresent(Int.self, forKey: .dialStepOffset) ?? dialPosition
+        lastDialTurnSteps = try c.decodeIfPresent(Int.self, forKey: .lastDialTurnSteps) ?? 0
         volume = SharedPlayerState.clampedVolume(
             try c.decodeIfPresent(Double.self, forKey: .volume) ?? SharedPlayerState.defaultVolume
         )

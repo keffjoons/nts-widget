@@ -1,8 +1,7 @@
 // Desktop widget for NTS Radio (Shared/TunerChrome.swift). Playback lives in
 // the host app; controls are ntsradio:// links, see Shared/WidgetAction.swift.
 // Both live channels always show in the readout. When a title is wider than
-// its lane, the timeline carries a short burst of marquee steps and a
-// resting entry; otherwise it has one entry.
+// its lane, the timeline carries a slice of wall-clock marquee steps.
 import SwiftUI
 import WidgetKit
 import os
@@ -33,7 +32,7 @@ struct NTSWidgetProvider: TimelineProvider {
             widgetSize: context.displaySize,
             family: context.family
         )
-        let schedule = LiveMarqueeSchedule(startingAt: now, needsMotion: needsMotion)
+        let schedule = LiveMarqueeSchedule(startingAt: now, needsMotion: needsMotion, interactive: loaded.isConnecting)
         let entries = schedule.steps.map { step in
             NTSWidgetEntry(date: step.date, state: loaded, marquee: step.position)
         }

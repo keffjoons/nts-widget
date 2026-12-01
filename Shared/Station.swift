@@ -24,6 +24,17 @@ enum Station: String, CaseIterable, Codable, Identifiable, Sendable {
         .feelings, .expansions, .labyrinth, .sweat, .otaku, .thePit, .rapHouse, .fieldRecordings
     ]
 
+    var dialPosition: Int { Self.atonemoDialOrder.firstIndex(of: self) ?? 0 }
+
+    /// At exactly half a turn, keep the direction of the index difference.
+    static func shortestDialDelta(from oldPosition: Int, to newPosition: Int) -> Int {
+        let count = atonemoDialOrder.count
+        let delta = (newPosition % count - oldPosition % count) % count
+        if delta > count / 2 { return delta - count }
+        if delta < -count / 2 { return delta + count }
+        return delta
+    }
+
     var displayName: String {
         switch self {
         case .nts1: return "NTS 1"

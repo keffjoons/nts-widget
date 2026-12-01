@@ -64,15 +64,16 @@
     },
     {
       "file": "tuner_lock.caf",
-      "prompt": "A charming miniature vintage FM analog radio tuning cue in under a third of a second: immediate soft filtered micro-swoosh, then a tiny clean warm lock-in blip and quick soft decay. Gentle, smooth, no harsh static, no clicking, voices, music or room ambience.",
-      "generation_duration_seconds": 0.7,
-      "prompt_influence": 0.68,
-      "mastered_duration_seconds": 0.3,
+      "prompt": "A single dry close-miked electromechanical relay snapping into lock on a vintage FM tuner. Immediate crisp metal tick with a short, solid low-mid clack and quick damped decay. No repeat, static, beep, voices, music or ambience.",
+      "generation_duration_seconds": 0.5,
+      "prompt_influence": 0.75,
+      "mastered_duration_seconds": 0.22,
       "onset_ms": 0.0,
-      "peak_dbfs": -13.86,
-      "rms_dbfs": -25.01,
-      "bytes": 11780,
-      "sha256": "282de2b149e25112aabfcf8ca992e644c8e6402c60d811344896bb92461da98a"
+      "peak_dbfs": -1.59,
+      "peak_ms": 7.104,
+      "rms_dbfs": -18.96,
+      "bytes": 9740,
+      "sha256": "920fb80de5f496bce5a0ac873a3c9eee8d2974e5ae8a65996edcea06409d6a67"
     },
     {
       "file": "tuner_loop.caf",

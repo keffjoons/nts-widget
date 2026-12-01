@@ -101,6 +101,8 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(state.nts1NowTitle, "Show One")
         XCTAssertEqual(state.volume, SharedPlayerState.defaultVolume, accuracy: 0.0001)
         XCTAssertEqual(state.dialedMixtape, .poolside)
+        XCTAssertEqual(state.dialStepOffset, 0)
+        XCTAssertEqual(state.lastDialTurnSteps, 0)
         XCTAssertFalse(state.deferMarquee)
     }
 
@@ -108,8 +110,11 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         try writeJSON("""
         {"isPlaying":false,"statusText":"Paused","updatedAt":0,"volume":3.5,"dialedMixtape":"sweat"}
         """)
-        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 1.0, accuracy: 0.0001)
-        XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().dialedMixtape, .sweat)
+        let legacy = SharedPlayerStateFileStore(fileURL: fileURL).load()
+        XCTAssertEqual(legacy.volume, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(legacy.dialedMixtape, .sweat)
+        XCTAssertEqual(legacy.dialStepOffset, 11)
+        XCTAssertEqual(legacy.lastDialTurnSteps, 0)
 
         try writeJSON("""
         {"isPlaying":false,"statusText":"Paused","updatedAt":0,"volume":-2}
@@ -117,16 +122,22 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(SharedPlayerStateFileStore(fileURL: fileURL).load().volume, 0.0, accuracy: 0.0001)
     }
 
-    func testVolumeAndMarqueeDeferralRoundTripThroughAFreshStoreInstance() {
+    func testVolumeDialAndMarqueeDeferralRoundTripThroughAFreshStoreInstance() {
         var written = SharedPlayerState.idle()
         written.volume = 0.3
         written.deferMarquee = true
+        written.dialedMixtape = .fieldRecordings
+        written.dialStepOffset = -1
+        written.lastDialTurnSteps = 3
 
         SharedPlayerStateFileStore(fileURL: fileURL).save(written)
 
         let loaded = SharedPlayerStateFileStore(fileURL: fileURL).load()
         XCTAssertEqual(loaded.volume, 0.3, accuracy: 0.0001)
         XCTAssertTrue(loaded.deferMarquee)
+        XCTAssertEqual(loaded.dialedMixtape, .fieldRecordings)
+        XCTAssertEqual(loaded.dialStepOffset, -1)
+        XCTAssertEqual(loaded.lastDialTurnSteps, 3)
     }
 
     func testClampedVolume() {
