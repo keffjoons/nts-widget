@@ -3,6 +3,12 @@ import os
 #if canImport(AppKit)
 import AppKit
 #endif
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+#if canImport(AVKit)
+import AVKit
+#endif
 #if canImport(MediaPlayer)
 import Combine
 import MediaPlayer
@@ -54,6 +60,34 @@ struct NTSWidgetHostApp: App {
 @MainActor
 final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "WidgetActionURLHandler")
+    private let controller: @MainActor () -> PlaybackControlling
+    private let presentAirPlay: @MainActor () -> Void
+
+    /// Used by `NSApplicationDelegateAdaptor`: drives the host-owned player.
+    override init() {
+        controller = { RadioPlayerService.shared }
+        #if canImport(AVKit)
+        let presenter = AirPlayRoutePickerPresenter.shared
+        presentAirPlay = {
+            guard let player = RadioPlayerService.shared.routingPlayer else {
+                return
+            }
+            presenter.present(for: player)
+        }
+        #else
+        presentAirPlay = {}
+        #endif
+        super.init()
+    }
+
+    init(
+        controller: @escaping @MainActor () -> PlaybackControlling,
+        presentAirPlay: @escaping @MainActor () -> Void = {}
+    ) {
+        self.controller = controller
+        self.presentAirPlay = presentAirPlay
+        super.init()
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
@@ -66,31 +100,193 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func perform(_ action: WidgetAction) {
-        let service = RadioPlayerService.shared
+    /// Returns the task doing the work so tests can await it.
+    @discardableResult
+    func perform(_ action: WidgetAction) -> Task<Void, Never> {
+        let controller = controller()
 
         switch action {
         case .play(let station):
             logger.log("widget link play station=\(station.rawValue, privacy: .public)")
-            Task { @MainActor in
+            return Task { @MainActor in
                 do {
-                    _ = try await service.play(station: station)
+                    _ = try await controller.play(station: station)
                 } catch {
                     logger.error("play failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }
         case .toggle:
             logger.log("widget link toggle")
-            Task { @MainActor in
+            return Task { @MainActor in
                 do {
-                    _ = try await service.togglePlayback()
+                    _ = try await controller.togglePlayback()
                 } catch {
                     logger.error("toggle failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }
+        case .airplay:
+            logger.log("widget link airplay")
+            return Task { @MainActor in
+                self.presentAirPlay()
+            }
+        case .adjustVolume(let direction):
+            logger.log("widget link volume delta=\(direction.rawValue, privacy: .public)")
+            return Task { @MainActor in
+                _ = await controller.adjustVolume(delta: direction.delta)
+            }
         }
     }
 }
+
+#if canImport(AVKit)
+/// Presents macOS's native per-player AirPlay route picker popover anchored at
+/// the cursor when the user taps the widget's AirPlay icon. Binding the
+/// `AVRoutePickerView` directly to the host's `AVPlayer` routes only NTS Radio
+/// audio to the selected AirPlay speaker without switching system-wide macOS audio.
+/// Borderless `NSPanel` subclass that can become key so `AVRoutePickerView`'s
+/// native AirPlay popover stays open and accepts clicks.
+private final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+@MainActor
+final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
+    static let shared = AirPlayRoutePickerPresenter()
+
+    private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "AirPlayRoutePicker")
+    private var panel: NSPanel?
+    private var pickerView: AVRoutePickerView?
+    private var isPresentingRoutes = false
+    private var triggerWorkItem: DispatchWorkItem?
+
+    func present(for player: AVPlayer) {
+        logger.log("presenting AirPlay route picker")
+        triggerWorkItem?.cancel()
+        isPresentingRoutes = false
+
+        let panel = ensurePanel(for: player)
+        position(panel, near: NSEvent.mouseLocation)
+
+        panel.alphaValue = 1
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+
+        // Wait briefly for the accessory app activation and key-window
+        // transition to settle before clicking AVRoutePickerView's button;
+        // triggering on the same tick can dismiss the popover immediately.
+        let trigger = DispatchWorkItem { [weak self] in
+            self?.triggerPickerButton()
+        }
+        triggerWorkItem = trigger
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: trigger)
+    }
+
+    private func ensurePanel(for player: AVPlayer) -> NSPanel {
+        if let panel, let pickerView {
+            pickerView.player = player
+            return panel
+        }
+
+        let size = NSSize(width: 40, height: 40)
+        let panel = KeyablePanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.delegate = self
+
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.96).cgColor
+        container.layer?.cornerRadius = 10
+        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        container.layer?.borderWidth = 0.75
+
+        let picker = AVRoutePickerView(frame: NSRect(x: 6, y: 6, width: 28, height: 28))
+        picker.player = player
+        picker.delegate = self
+        picker.isRoutePickerButtonBordered = false
+        picker.setRoutePickerButtonColor(.white, for: .normal)
+        picker.setRoutePickerButtonColor(.white, for: .normalHighlighted)
+        picker.setRoutePickerButtonColor(.systemBlue, for: .active)
+        picker.setRoutePickerButtonColor(.systemBlue, for: .activeHighlighted)
+
+        container.addSubview(picker)
+        panel.contentView = container
+
+        self.panel = panel
+        self.pickerView = picker
+        return panel
+    }
+
+    private func position(_ panel: NSPanel, near point: NSPoint) {
+        let size = panel.frame.size
+        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+        let bounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(point.x - size.width / 2, bounds.minX + 8), bounds.maxX - size.width - 8)
+        let y = min(max(point.y - size.height / 2, bounds.minY + 8), bounds.maxY - size.height - 8)
+        panel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+    }
+
+    private func triggerPickerButton() {
+        guard let pickerView, let button = findButton(in: pickerView) else {
+            logger.error("could not locate AVRoutePickerView internal button")
+            return
+        }
+        logger.log("triggering AVRoutePickerView button active=\(NSApp.isActive, privacy: .public) key=\(self.panel?.isKeyWindow ?? false, privacy: .public)")
+        button.performClick(nil)
+    }
+
+    private func findButton(in view: NSView) -> NSButton? {
+        if let button = view as? NSButton {
+            return button
+        }
+        for subview in view.subviews {
+            if let found = findButton(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    fileprivate func handlePopoverWillBegin() {
+        logger.log("AirPlay popover opened")
+        isPresentingRoutes = true
+    }
+
+    fileprivate func handlePopoverDidEnd() {
+        logger.log("AirPlay popover closed")
+        isPresentingRoutes = false
+        triggerWorkItem?.cancel()
+        panel?.orderOut(nil)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if !isPresentingRoutes {
+            triggerWorkItem?.cancel()
+            panel?.orderOut(nil)
+        }
+    }
+}
+
+extension AirPlayRoutePickerPresenter: @preconcurrency AVRoutePickerViewDelegate {
+    func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        handlePopoverWillBegin()
+    }
+
+    func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        handlePopoverDidEnd()
+    }
+}
+#endif
 #endif
 
 #if canImport(MediaPlayer)

@@ -233,11 +233,13 @@ Driven through the real LaunchServices path with `open "ntsradio://…"`, which 
 
 - Decision: Replace the flexible control `HStack` with a weighted `GeometryReader` row (`1 : 1 : 1.25` for station1/station2/play).
 - Why: Eliminate runtime compression where primary action expands and station buttons collapse.
+- Status: Superseded by the 2026-11-29 Atonemo hardware redesign, which removed the control row; faceplate geometry now lives in `FaceplateLayout`.
 
 ### 3b) Raise dark-mode control contrast for installed widgets
 
 - Decision: Increase inactive station background/stroke contrast in dark mode (lighter fill + light stroke).
 - Why: Desktop vibrant rendering can wash out subtle dark-on-dark strokes, making station controls appear missing.
+- Status: Superseded by the 2026-11-29 Atonemo hardware redesign; the inactive station controls it tuned no longer exist.
 
 ### 4) Keep playback host process but remove host UI surface
 
@@ -298,7 +300,7 @@ Driven through the real LaunchServices path with `open "ntsradio://…"`, which 
 
 ### Goal
 
-- Adopt the visual language from `/Users/federico.cattaneo/Downloads/handoff/HANDOFF.md` for the existing widget implementation without changing playback architecture.
+- Adopt the visual language from `$HOME/Downloads/handoff/HANDOFF.md` for the existing widget implementation without changing playback architecture.
 
 ### Decisions
 

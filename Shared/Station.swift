@@ -13,6 +13,17 @@ enum Station: String, CaseIterable, Codable, Identifiable, Sendable {
 
     static let mixtapes: [Station] = allCases.filter { !$0.isLive }
 
+    /// The sixteen mixtapes clockwise from 12 o'clock, 22.5° apart, as silkscreened
+    /// on the Atonemo x NTS radio player (docs/reference/atonemo-nts-radio-player.png).
+    /// Positions are matched by glyph against the NTS artwork in MixtapeIcons/:
+    /// palm = Poolside (0°), mic = Low Key (45°), sun = Island Time (112.5°),
+    /// flame = Rap House (315°). Display order only — `mixtapes` (and so
+    /// `steppedMixtape`) keeps the NTS API order.
+    static let atonemoDialOrder: [Station] = [
+        .poolside, .slowFocus, .lowKey, .memoryLane, .fourToTheFloor, .islandTime, .theTube, .sheetMusic,
+        .feelings, .expansions, .labyrinth, .sweat, .otaku, .thePit, .rapHouse, .fieldRecordings
+    ]
+
     var displayName: String {
         switch self {
         case .nts1: return "NTS 1"

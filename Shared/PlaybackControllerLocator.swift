@@ -29,6 +29,12 @@ final class HostRequiredPlaybackController: PlaybackControlling {
         return state
     }
 
+    func adjustVolume(delta: Double) async -> SharedPlayerState {
+        state = stateStore.load()
+        logger.error("volume ignored outside host app process")
+        return state
+    }
+
     func currentState() -> SharedPlayerState {
         stateStore.load()
     }
