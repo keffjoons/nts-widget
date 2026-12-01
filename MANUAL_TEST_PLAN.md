@@ -32,7 +32,7 @@ installed widget can show.
    anodized shell with clean rounded outer bevel, an unnumbered crimson NTS 1
    button and an unnumbered bone NTS 2 button on the left (no `1` / `2` badges
    anywhere), the dial unit with the 16-glyph mixtape ring, the brushed centre
-   cap, and the recessed circular AirPlay button in the bottom-right corner.
+   cap, and the flat AirPlay icon in the bottom-right corner.
    The channel buttons sit differently per size: in medium, NTS 1 is to the
    left of NTS 2, side by side; in large, NTS 1 is stacked above NTS 2.
 3. In both sizes, confirm the recessed readout shows two rows at all times, in
@@ -56,7 +56,7 @@ Run each in both medium and large.
 3. Tap each of the 16 mixtape glyphs: that mixtape plays, the pointer moves to
    it, the glyph is bright with a glow, and the mixtape LED lights. Pause and
    confirm the glow and LED go off while the pointer stays.
-4. Tap the bottom-right recessed AirPlay button: macOS presents the per-app AirPlay route
+4. Tap the bottom-right flat AirPlay icon: macOS presents the per-app AirPlay route
    picker popover near the pointer. Choosing an AirPlay output routes only NTS
    Radio audio without switching system-wide macOS output. Dismissing closes the
    transient picker panel cleanly.
