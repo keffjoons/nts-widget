@@ -1,3 +1,6 @@
+import AppKit
+import AVFoundation
+import AVKit
 import CoreText
 import WidgetKit
 import XCTest
@@ -187,7 +190,7 @@ final class FaceplateLayoutTests: XCTestCase {
 
     func testChannelButtonsAreCenteredAndClearOfTheirLEDs() {
         let cases = [
-            (medium.channelModule, CGSize(width: 75.75, height: 85), 11.0),
+            (medium.channelModule, CGSize(width: 75.75, height: 81.25), 11.0),
             (large.channelModule, CGSize(width: 104, height: 119.75), 13.0),
         ]
         for (cell, size, inset) in cases {
@@ -210,10 +213,13 @@ final class FaceplateLayoutTests: XCTestCase {
     }
 
     func testMediumReadoutFitsInsideLeftPanelBelowButtons() {
+        XCTAssertEqual(medium.mediumButtonsHeight, 81.25)
+        XCTAssertEqual(medium.mediumButtonsHeight, medium.mediumReadoutHeight)
+        XCTAssertEqual(medium.channelModule.buttonDiameter, 49.24, accuracy: 0.01)
         XCTAssertEqual(medium.mediumReadoutFrame.minX, 0)
         XCTAssertEqual(medium.mediumReadoutFrame.width, medium.leftWidth)
-        XCTAssertGreaterThan(medium.mediumReadoutFrame.height, 55)
-        XCTAssertLessThanOrEqual(medium.mediumReadoutFrame.maxY, medium.size.height)
+        XCTAssertEqual(medium.mediumReadoutFrame.minY, medium.mediumButtonsHeight + FaceplateLayout.seamWidth)
+        XCTAssertEqual(medium.mediumReadoutFrame.maxY, medium.size.height)
         XCTAssertFalse(medium.mediumReadoutFrame.intersects(medium.dialFrame))
     }
 
@@ -259,16 +265,19 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadius, largeSize.height - outerRadius)
     }
 
-    func testBothLanesGetARoomyRowAndATitleLane() {
+    func testBothReadoutSizesLeaveRoomForATitleAndDetail() {
         let size = CGSize(width: 344, height: 164)
         let mediumReadout = ReadoutLayout(widgetSize: size, family: .systemMedium)
         let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
-        XCTAssertGreaterThanOrEqual(mediumReadout.rowHeight, 24)
+        XCTAssertEqual(mediumReadout.rowHeight, 32.375)
+        XCTAssertEqual(mediumReadout.boxFrame.height, 65.25)
         XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
         XCTAssertEqual(mediumReadout.cueDiameter, 5.5)
         XCTAssertEqual(largeReadout.cueDiameter, 6.5)
-        XCTAssertGreaterThan(mediumReadout.laneWidth, 100)
+        XCTAssertGreaterThanOrEqual(mediumReadout.laneWidth, 105)
         XCTAssertGreaterThan(largeReadout.laneWidth, 260)
+        XCTAssertEqual(mediumReadout.detailFontSize, 8)
+        XCTAssertEqual(largeReadout.detailFontSize, 9)
         XCTAssertEqual(
             2 * mediumReadout.rowHeight + ReadoutLayout.dividerHeight,
             mediumReadout.boxFrame.height,
@@ -318,6 +327,41 @@ final class FaceplateLayoutTests: XCTestCase {
 
     func testLargeMixtapeKeysKeepTheirFullSize() {
         XCTAssertEqual(large.mixtapeKeySide, large.mixtapeIconSize + 8)
+    }
+}
+
+final class AirPlayRoutePickerPresenterTests: XCTestCase {
+    @MainActor
+    func testAnchorPanelIsTransparentAndMatchesTheWidgetButton() throws {
+        let presenter = AirPlayRoutePickerPresenter()
+        let player = AVPlayer()
+        let panel = presenter.ensurePanel(for: player)
+        let container = try XCTUnwrap(panel.contentView)
+        let picker = try XCTUnwrap(container.subviews.first as? AVRoutePickerView)
+        let size = CGSize(width: 24, height: 24)
+
+        XCTAssertEqual(size.width, FaceplateLayout.airplayButtonSide)
+        XCTAssertEqual(panel.frame.size, size)
+        XCTAssertEqual(panel.styleMask, .borderless)
+        XCTAssertFalse(panel.isOpaque)
+        XCTAssertEqual(panel.backgroundColor, .clear)
+        XCTAssertFalse(panel.hasShadow)
+        XCTAssertEqual(panel.alphaValue, 1)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(container.wantsLayer)
+        XCTAssertNil(container.layer)
+        XCTAssertEqual(container.subviews.count, 1)
+        XCTAssertEqual(picker.frame, CGRect(origin: .zero, size: size))
+        XCTAssertEqual(picker.alphaValue, 0.001, accuracy: 0.000001)
+        XCTAssertFalse(picker.isRoutePickerButtonBordered)
+        for state: AVRoutePickerView.ButtonState in [.normal, .normalHighlighted, .active, .activeHighlighted] {
+            XCTAssertEqual(picker.routePickerButtonColor(for: state), .clear)
+        }
+        XCTAssertTrue(picker.player === player)
+
+        let replacement = AVPlayer()
+        XCTAssertTrue(presenter.ensurePanel(for: replacement) === panel)
+        XCTAssertTrue(picker.player === replacement)
     }
 }
 
@@ -430,7 +474,7 @@ final class LiveReadoutTests: XCTestCase {
 
         for sample in [
             "Soup To Nuts w/ babyschön", "Bibio & Dorian Concept", "London · until 13:00",
-            "No signal — tap to retry", longTitle,
+            "Los Angeles · until 13:00 • ", "No signal — tap to retry", longTitle,
         ] {
             let characters = Array(sample.utf16)
             var glyphs = [CGGlyph](repeating: 0, count: characters.count)
@@ -468,7 +512,10 @@ final class LiveReadoutTests: XCTestCase {
         for title in ["Lower Leisure", "Zakia"] {
             for step in [0, 1, 7, 1_000_000] {
                 XCTAssertEqual(
-                    LiveMarquee.presentation(title: title, layout: medium, position: MarqueePosition(step: step), reduceMotion: false),
+                    LiveMarquee.presentation(
+                        text: title, fontSize: medium.titleFontSize, layout: medium,
+                        position: MarqueePosition(step: step), reduceMotion: false
+                    ),
                     .stationary(text: title)
                 )
             }
@@ -480,7 +527,10 @@ final class LiveReadoutTests: XCTestCase {
         let loop = longTitle + " • "
         let cycle = large.titleWidth(loop)
         func travel(_ progress: Double) -> CGFloat? {
-            let presentation = LiveMarquee.presentation(title: longTitle, layout: large, position: MarqueePosition(progress: progress), reduceMotion: false)
+            let presentation = LiveMarquee.presentation(
+                text: longTitle, fontSize: large.titleFontSize, layout: large,
+                position: MarqueePosition(progress: progress), reduceMotion: false
+            )
             guard case let .scrolling(text, offset, firstVisibleCopy, cycleLength) = presentation else { return nil }
             XCTAssertEqual(text, loop)
             XCTAssertEqual(cycleLength, cycle)
@@ -497,14 +547,71 @@ final class LiveReadoutTests: XCTestCase {
             let layout = ReadoutLayout(widgetSize: size, family: family)
             for position in [MarqueePosition(step: 0), MarqueePosition(step: 12), MarqueePosition(progress: 0.5)] {
                 XCTAssertEqual(
-                    LiveMarquee.presentation(title: longTitle, layout: layout, position: position, reduceMotion: true),
+                    LiveMarquee.presentation(
+                        text: longTitle, fontSize: layout.titleFontSize, layout: layout,
+                        position: position, reduceMotion: true
+                    ),
                     .stationary(text: longTitle)
                 )
             }
         }
     }
 
-    func testScheduleHasOneEntryWhenEveryTitleFits() {
+    func testDetailUsesItsOwnFontSizeAndAddsASeparatorOnlyWhenScrolling() {
+        let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
+        let london = "London · until 13:00"
+        let losAngeles = "Los Angeles · until 13:00"
+        let midpoint = MarqueePosition(progress: 0.5)
+
+        func presentation(_ text: String, reduceMotion: Bool = false) -> LiveMarquee.Presentation {
+            LiveMarquee.presentation(
+                text: text, fontSize: medium.detailFontSize, layout: medium,
+                position: midpoint, reduceMotion: reduceMotion
+            )
+        }
+
+        XCTAssertTrue(medium.overflows(london), "the same text overflows at the title size")
+        XCTAssertFalse(medium.overflows(london, fontSize: medium.detailFontSize))
+        XCTAssertEqual(presentation(london), .stationary(text: london))
+        for detail in [losAngeles, "No signal — tap to retry"] {
+            let track = detail + " • "
+            let cycle = medium.textWidth(track, fontSize: medium.detailFontSize)
+            XCTAssertEqual(presentation(detail), .scrolling(text: track, offset: cycle / 2, firstVisibleCopy: 0, cycleLength: cycle))
+            XCTAssertEqual(presentation(detail, reduceMotion: true), .stationary(text: detail))
+        }
+
+        let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
+        XCTAssertEqual(
+            LiveMarquee.presentation(
+                text: losAngeles, fontSize: large.detailFontSize, layout: large,
+                position: midpoint, reduceMotion: false
+            ),
+            .stationary(text: losAngeles)
+        )
+    }
+
+    func testOverflowingDetailSchedulesMotionEvenWhenBothTitlesFit() {
+        let layout = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
+        var playback = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Zakia", nts2: "Test Pressing")
+        playback.nts2Location = "Los Angeles"
+        playback.nts2End = Date(timeIntervalSince1970: 13 * 60 * 60)
+        let snapshot = TunerSnapshot.from(playback)
+
+        XCTAssertTrue(LiveLane.allCases.allSatisfy { !layout.overflows(snapshot.laneItem(for: $0).title) })
+        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium))
+        XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: largeSize, family: .systemLarge))
+
+        playback.nts1Location = playback.nts2Location
+        playback.nts1End = playback.nts2End
+        playback.nts2Location = nil
+        playback.nts2End = nil
+        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium))
+
+        playback.nts1Location = String(repeating: "Los Angeles ", count: 8)
+        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: largeSize, family: .systemLarge))
+    }
+
+    func testScheduleHasOneEntryWhenEveryLineFits() {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_001)
         let fits = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Zakia", nts2: nil)
         XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: fits, widgetSize: mediumSize, family: .systemMedium))
@@ -560,7 +667,10 @@ final class LiveReadoutTests: XCTestCase {
             let titles = family == .systemMedium ? [longTitle, "Soup To Nuts w/ babyschön"] : [longTitle]
             for title in titles {
                 func presentation(_ position: MarqueePosition) -> LiveMarquee.Presentation {
-                    LiveMarquee.presentation(title: title, layout: layout, position: position, reduceMotion: false)
+                    LiveMarquee.presentation(
+                        text: title, fontSize: layout.titleFontSize, layout: layout,
+                        position: position, reduceMotion: false
+                    )
                 }
                 let end = MarqueePosition(step: 16, burstID: 25_000_000)
                 XCTAssertEqual(presentation(end), presentation(schedule.steps[1].position))
@@ -602,7 +712,10 @@ final class LiveReadoutTests: XCTestCase {
         for step in steps {
             for lane in LiveLane.allCases {
                 let item = snapshot.laneItem(for: lane)
-                _ = LiveMarquee.presentation(title: item.title, layout: layout, position: step.position, reduceMotion: false)
+                _ = LiveMarquee.presentation(
+                    text: item.title, fontSize: layout.titleFontSize, layout: layout,
+                    position: step.position, reduceMotion: false
+                )
                 XCTAssertEqual(TunerActions.widget.play(item.station), WidgetAction.play(lane.station).url)
             }
         }
