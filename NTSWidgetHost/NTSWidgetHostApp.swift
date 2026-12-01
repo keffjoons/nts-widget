@@ -31,6 +31,13 @@ struct NTSWidgetHostApp: App {
         let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "NTSWidgetHostApp")
         logger.log("host app init pid=\(ProcessInfo.processInfo.processIdentifier, privacy: .public)")
 
+        // Hosted unit tests exercise injected services without touching the desktop widget.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            mediaControls = nil
+            logger.log("host services skipped for XCTest")
+            return
+        }
+
         let service = RadioPlayerService.shared
         PlaybackControllerLocator.controller = service
         #if canImport(MediaPlayer)

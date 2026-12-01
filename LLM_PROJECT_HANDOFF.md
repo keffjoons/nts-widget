@@ -43,7 +43,7 @@ Build a native macOS widget for live NTS radio with:
 ### 3.3 Playback implementations
 - `RadioPlayerService` (in `NTSWidgetHost/RadioPlayerService.swift`)
 - App-process playback service implementing `PlaybackControlling`.
-- Owns the durable `AVPlayerEngine`, persists state, fetches metadata after playback starts, and reloads the widget once per meaningful state change.
+- Owns the durable `AVPlayerEngine` and persists state. Fetches both live titles at host startup and refreshes them for the host's lifetime, regardless of playback. Requests a widget reload once per meaningful state change.
 - Normalizes stale persisted `isPlaying = true` state to paused on host launch so rebuild/cold launch cannot auto-start audio.
 - `HostRequiredPlaybackController` (in `Shared/PlaybackControllerLocator.swift`)
 - Default inert controller for non-host contexts.
