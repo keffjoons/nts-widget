@@ -16,7 +16,9 @@ SHARED_PREVIEW_SOURCES=(
   "Shared/WidgetAction.swift"
 )
 
-EXPECTED_PREVIEWS=(
+HARDWARE_PREVIEW_SOURCE="scripts/render-v2.swift"
+
+EXPECTED_TUNER_PREVIEWS=(
   "nts-widget-medium.png:676:296"
   "nts-widget-large.png:676:708"
   "nts-widget-medium-mixtape.png:676:296"
@@ -26,15 +28,24 @@ EXPECTED_PREVIEWS=(
   "nts-widget-large-dots.png:676:708"
 )
 
+EXPECTED_HARDWARE_PREVIEWS=(
+  "01-medium-nts1.png:676:296"
+  "02-medium-mixtape.png:676:296"
+  "03-large-nts1.png:676:708"
+  "04-large-mixtape.png:676:708"
+  "05-large-volume-low.png:676:708"
+  "06-medium-mixtape-paused.png:676:296"
+)
+
 usage() {
   cat <<'EOF'
 Usage: verify-nts-widget.sh <command> [options]
 
 Commands:
   doctor         Read-only environment, repo, entitlement, and runtime check.
-  build-preview  Compile scripts/render-preview.swift with Shared/ sources into scratch dir.
+  build-preview  Compile the renderer for the current widget layout into scratch dir.
   test           Run xcodebuild unit tests with isolated DerivedData and persistent logs/xcresult.
-  render         Build and run scripts/render-preview.swift, validate PNGs, write manifest.
+  render         Build and run the renderer, validate PNGs, write manifest.
   run            Execute doctor, test, render, and scratch cleanup end to end.
   cleanup        Delete only the disposable scratch directory. Never deletes evidence.
 
@@ -121,6 +132,15 @@ cleanup_scratch() {
   fi
 }
 
+preview_source() {
+  local repo="$1"
+  if grep -qE '^[[:space:]]*var usesContainerShape: Bool[[:space:]]*=' "$repo/Shared/TunerChrome.swift"; then
+    printf '%s\n' "$HARDWARE_PREVIEW_SOURCE"
+  else
+    printf '%s\n' "scripts/render-preview.swift"
+  fi
+}
+
 cmd_doctor() {
   local repo="$1"
   local failures=0
@@ -143,7 +163,10 @@ cmd_doctor() {
     failures=$((failures + 1))
   fi
 
-  for rel in "NTSWidgetHost.xcodeproj" "scripts/render-preview.swift" "${SHARED_PREVIEW_SOURCES[@]}"; do
+  local renderer rel
+  renderer="$(preview_source "$repo")"
+  echo "preview_renderer: $renderer"
+  for rel in "NTSWidgetHost.xcodeproj" "$renderer" "${SHARED_PREVIEW_SOURCES[@]}"; do
     if [[ ! -e "$repo/$rel" ]]; then
       echo "FAIL: missing required path $repo/$rel" >&2
       failures=$((failures + 1))
@@ -215,17 +238,19 @@ cmd_doctor() {
 cmd_build_preview() {
   local repo="$1"
   local scratch="$2"
+  local renderer="$3"
   assert_outside_repo "scratch-dir" "$repo" "$scratch"
   mkdir -p "$scratch"
 
   local bin="$scratch/render-preview"
-  local sources=()
+  local sources=() rel
   for rel in "${SHARED_PREVIEW_SOURCES[@]}"; do
     sources+=("$repo/$rel")
   done
-  sources+=("$repo/scripts/render-preview.swift")
+  sources+=("$repo/$renderer")
 
-  DEVELOPER_DIR="$DEV_DIR" xcrun swiftc -parse-as-library "${sources[@]}" -o "$bin"
+  echo "preview_renderer: $renderer"
+  DEVELOPER_DIR="$DEV_DIR" xcrun swiftc -parse-as-library "${sources[@]}" -o "$bin" || return
   echo "built_preview_binary: $bin"
 }
 
@@ -237,18 +262,24 @@ cmd_render() {
   assert_outside_repo "scratch-dir" "$repo" "$scratch"
   mkdir -p "$out_dir/previews" "$scratch"
 
-  local bin="$scratch/render-preview"
-  if [[ ! -x "$bin" ]]; then
-    cmd_build_preview "$repo" "$scratch"
+  local renderer expected_previews
+  renderer="$(preview_source "$repo")"
+  if [[ "$renderer" == "$HARDWARE_PREVIEW_SOURCE" ]]; then
+    expected_previews=("${EXPECTED_HARDWARE_PREVIEWS[@]}")
+  else
+    expected_previews=("${EXPECTED_TUNER_PREVIEWS[@]}")
   fi
 
   local icons_dir="$repo/NTSWidgetExtension/MixtapeIcons"
+  [[ -s "$icons_dir/poolside.png" ]] || die "missing or empty mixtape icon: $icons_dir/poolside.png"
+  cmd_build_preview "$repo" "$scratch" "$renderer" 2>&1 | tee "$out_dir/build-preview.log"
+
   local render_log="$out_dir/render-preview.log"
-  "$bin" "$out_dir/previews" "$icons_dir" | tee "$render_log"
+  "$scratch/render-preview" "$out_dir/previews" "$icons_dir" 2>&1 | tee "$render_log"
 
   local manifest="$out_dir/previews/manifest.txt"
   : > "$manifest"
-  for entry in "${EXPECTED_PREVIEWS[@]}"; do
+  for entry in "${expected_previews[@]}"; do
     local name exp_w exp_h png_path bytes act_w act_h
     IFS=':' read -r name exp_w exp_h <<< "$entry"
     png_path="$out_dir/previews/$name"
@@ -383,7 +414,7 @@ main() {
       ;;
     build-preview)
       [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
-      cmd_build_preview "$repo" "$scratch_dir"
+      cmd_build_preview "$repo" "$scratch_dir" "$(preview_source "$repo")"
       ;;
     test)
       [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
