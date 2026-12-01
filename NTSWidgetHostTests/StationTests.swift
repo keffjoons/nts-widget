@@ -1,3 +1,4 @@
+import CoreText
 import WidgetKit
 import XCTest
 @testable import NTSWidgetHost
@@ -154,6 +155,30 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertLessThan(large.airplayIconSize, large.airplayWellSize - 6)
     }
 
+    func testChannelButtonsAreCenteredAndClearOfTheirLEDs() {
+        let cases = [
+            (medium.channelModule, CGSize(width: 75.75, height: 85), 11.0),
+            (large.channelModule, CGSize(width: 104, height: 119.75), 13.0),
+        ]
+        for (cell, size, inset) in cases {
+            XCTAssertEqual(cell.size, size)
+            XCTAssertEqual(cell.buttonCenter, CGPoint(x: size.width / 2, y: size.height / 2))
+            XCTAssertEqual(cell.ledCenter, CGPoint(x: size.width - inset, y: inset))
+            let distance = hypot(cell.ledCenter.x - cell.buttonCenter.x, cell.ledCenter.y - cell.buttonCenter.y)
+            let ledBezelDiameter = cell.ledSize + 1.5
+            XCTAssertGreaterThan(distance, (cell.buttonDiameter + ledBezelDiameter) / 2)
+        }
+    }
+
+    func testDialIsCenteredInBothPlatesAndKeepsItsFullHeightAtDesktopWidth() {
+        for layout in [medium, large] {
+            XCTAssertEqual(layout.dialCenter, CGPoint(x: layout.dialFrame.width / 2, y: layout.dialFrame.height / 2))
+        }
+        XCTAssertEqual(medium.dialSide, 164)
+        let narrow = FaceplateLayout(widgetSize: CGSize(width: 300, height: 164), family: .systemMedium)
+        XCTAssertLessThan(narrow.dialSide, narrow.dialFrame.height)
+    }
+
     func testMediumReadoutFitsInsideLeftPanelBelowButtons() {
         XCTAssertEqual(medium.mediumReadoutFrame.minX, 0)
         XCTAssertEqual(medium.mediumReadoutFrame.width, medium.leftWidth)
@@ -182,27 +207,26 @@ final class FaceplateLayoutTests: XCTestCase {
         }
     }
 
-    func testReadoutCornersFollowTheDesktopBezelAndSeams() {
-        XCTAssertEqual(FaceplateLayout.widgetCornerRadius, 28)
+    func testReadoutUsesUniformConcentricCorners() {
+        let outerRadius = FaceplateLayout.widgetCornerRadius
+        XCTAssertEqual(outerRadius, 28)
         let mediumReadout = ReadoutLayout(widgetSize: medium.size, family: .systemMedium)
         XCTAssertEqual(mediumReadout.boxFrame, medium.mediumReadoutFrame.insetBy(dx: 8, dy: 8))
-        XCTAssertEqual(mediumReadout.cornerRadii.topLeading, 8)
-        XCTAssertEqual(mediumReadout.cornerRadii.topTrailing, 8)
-        XCTAssertEqual(mediumReadout.cornerRadii.bottomTrailing, 8)
-        XCTAssertEqual(mediumReadout.boxFrame.minX + mediumReadout.cornerRadii.bottomLeading, 28)
-        XCTAssertEqual(mediumReadout.boxFrame.maxY - mediumReadout.cornerRadii.bottomLeading, medium.size.height - 28)
+        XCTAssertEqual(mediumReadout.cornerRadius, 20)
+        XCTAssertEqual(mediumReadout.cornerRadius, outerRadius - 8)
+        XCTAssertEqual(mediumReadout.boxFrame.minX + mediumReadout.cornerRadius, outerRadius)
+        XCTAssertEqual(mediumReadout.boxFrame.maxY - mediumReadout.cornerRadius, medium.size.height - outerRadius)
 
         let largeSize = CGSize(width: 344, height: 344)
         let largeReadout = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
         let top = large.size.height + FaceplateLayout.seamWidth
         let deck = CGRect(x: 0, y: top, width: largeSize.width, height: largeSize.height - top)
         XCTAssertEqual(largeReadout.boxFrame, deck.insetBy(dx: 12, dy: 12))
-        XCTAssertEqual(largeReadout.cornerRadii.topLeading, 10)
-        XCTAssertEqual(largeReadout.cornerRadii.topTrailing, 10)
-        XCTAssertEqual(largeReadout.boxFrame.minX + largeReadout.cornerRadii.bottomLeading, 28)
-        XCTAssertEqual(largeReadout.boxFrame.maxX - largeReadout.cornerRadii.bottomTrailing, largeSize.width - 28)
-        XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadii.bottomLeading, largeSize.height - 28)
-        XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadii.bottomTrailing, largeSize.height - 28)
+        XCTAssertEqual(largeReadout.cornerRadius, 16)
+        XCTAssertEqual(largeReadout.cornerRadius, outerRadius - 12)
+        XCTAssertEqual(largeReadout.boxFrame.minX + largeReadout.cornerRadius, outerRadius)
+        XCTAssertEqual(largeReadout.boxFrame.maxX - largeReadout.cornerRadius, largeSize.width - outerRadius)
+        XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadius, largeSize.height - outerRadius)
     }
 
     func testBothLanesGetARoomyRowAndATitleLane() {
@@ -356,30 +380,66 @@ final class LiveReadoutTests: XCTestCase {
         XCTAssertTrue(snapshot.laneItem(for: .nts1).isFault)
         XCTAssertFalse(snapshot.laneItem(for: .nts2).isFault)
         XCTAssertEqual(snapshot.laneItem(for: .nts1).title, "Soup To Nuts", "a fault keeps the show title")
+        XCTAssertEqual(snapshot.laneItem(for: .nts1).detail, "No signal — tap to retry")
+    }
+
+    func testBundledPixelFontCoversReadoutSamples() throws {
+        let fontURL = try XCTUnwrap(Bundle.main.url(
+            forResource: TunerFont.postScriptName, withExtension: "otf", subdirectory: "Fonts"
+        ))
+        XCTAssertTrue(TunerFont.ensureRegistered())
+        XCTAssertTrue(TunerFont.isLoaded)
+        XCTAssertEqual(TunerFont.nsFont(size: 12).fontName, TunerFont.postScriptName)
+
+        let descriptors = try XCTUnwrap(CTFontManagerCreateFontDescriptorsFromURL(fontURL as CFURL) as? [CTFontDescriptor])
+        let descriptor = try XCTUnwrap(descriptors.first)
+        let font = CTFontCreateWithFontDescriptor(descriptor, 12, nil)
+        XCTAssertEqual(CTFontCopyPostScriptName(font) as String, TunerFont.postScriptName)
+
+        for sample in [
+            "Soup To Nuts w/ babyschön", "Bibio & Dorian Concept", "London · until 13:00",
+            "No signal — tap to retry", longTitle,
+        ] {
+            let characters = Array(sample.utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+            XCTAssertTrue(CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count), sample)
+            XCTAssertFalse(glyphs.contains(0), sample)
+        }
     }
 
     func testTitleWidthIsDeterministicAndDrivesOverflow() {
         let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
         let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
-        XCTAssertEqual(medium.titleWidth(longTitle), medium.titleWidth(longTitle))
+        for layout in [medium, large] {
+            let font = TunerFont.nsFont(size: layout.titleFontSize)
+            for title in ["Zakia", "Soup To Nuts w/ babyschön", longTitle] {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
+                XCTAssertEqual(layout.titleWidth(title), ceil(CTLineGetTypographicBounds(line, nil, nil, nil)))
+            }
+        }
         XCTAssertGreaterThan(medium.titleWidth("Soup To Nuts w/ babyschön"), medium.titleWidth("Zakia"))
         XCTAssertEqual(medium.titleWidth("Zakia"), medium.titleWidth("Zakia").rounded(.up))
         XCTAssertGreaterThan(large.titleWidth("Zakia"), medium.titleWidth("Zakia"), "large uses a bigger font")
 
         XCTAssertFalse(medium.overflows("Zakia"))
+        XCTAssertFalse(medium.overflows("Lower Leisure"))
         XCTAssertFalse(medium.overflows(LiveLaneItem.fallbackTitle))
+        XCTAssertTrue(medium.overflows("Soup To Nuts w/ babyschön"))
         XCTAssertTrue(medium.overflows(longTitle))
+        XCTAssertFalse(large.overflows("Soup To Nuts w/ babyschön"))
         XCTAssertFalse(large.overflows("Bibio & Dorian Concept"))
         XCTAssertTrue(large.overflows(longTitle))
     }
 
     func testShortTitleStaysStationaryAtEveryStep() {
         let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        for step in [0, 1, 7, 1_000_000] {
-            XCTAssertEqual(
-                LiveMarquee.presentation(title: "Zakia", layout: medium, position: MarqueePosition(step: step), reduceMotion: false),
-                .stationary
-            )
+        for title in ["Lower Leisure", "Zakia"] {
+            for step in [0, 1, 7, 1_000_000] {
+                XCTAssertEqual(
+                    LiveMarquee.presentation(title: title, layout: medium, position: MarqueePosition(step: step), reduceMotion: false),
+                    .stationary
+                )
+            }
         }
     }
 

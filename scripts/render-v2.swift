@@ -5,7 +5,7 @@
 //     Shared/TunerChrome.swift Shared/Theme.swift Shared/Station.swift \
 //     Shared/SharedPlayerState.swift Shared/WidgetAction.swift \
 //     Shared/AppConstants.swift Shared/NTSLiveMetadataService.swift
-//   /tmp/nts-render-v2 <output-dir> NTSWidgetExtension/MixtapeIcons [--motion-dir <dir>]
+//   /tmp/nts-render-v2 <output-dir> NTSWidgetExtension/MixtapeIcons --fonts-dir Fonts [--motion-dir <dir>]
 import AppKit
 import Foundation
 import ImageIO
@@ -23,21 +23,39 @@ struct PreviewRenderer {
         let rawArgs = Array(CommandLine.arguments.dropFirst())
         var positional: [String] = []
         var motionDir: String?
+        var fontsDir: String?
         var idx = 0
         while idx < rawArgs.count {
-            if rawArgs[idx] == "--motion-dir", idx + 1 < rawArgs.count {
-                motionDir = rawArgs[idx + 1]
+            let arg = rawArgs[idx]
+            switch arg {
+            case "--motion-dir", "--fonts-dir":
+                guard idx + 1 < rawArgs.count, !rawArgs[idx + 1].hasPrefix("--") else {
+                    fputs("missing directory for \(arg)\n", stderr)
+                    exit(1)
+                }
+                if arg == "--fonts-dir" {
+                    fontsDir = rawArgs[idx + 1]
+                } else {
+                    motionDir = rawArgs[idx + 1]
+                }
                 idx += 2
-            } else {
-                positional.append(rawArgs[idx])
+            default:
+                positional.append(arg)
                 idx += 1
             }
         }
 
         guard let outDir = positional.first else {
-            fputs("usage: render-v2 <output-dir> [mixtape-icons-dir] [--motion-dir <dir>]\n", stderr)
+            fputs("usage: render-v2 <output-dir> [mixtape-icons-dir] --fonts-dir <dir> [--motion-dir <dir>]\n", stderr)
             exit(1)
         }
+        TunerFont.directory = fontsDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        guard TunerFont.ensureRegistered(), TunerFont.isLoaded else {
+            fputs("cannot load \(TunerFont.postScriptName); pass --fonts-dir pointing to Fonts/\n", stderr)
+            exit(1)
+        }
+        print("readout font: \(TunerFont.postScriptName)")
+
         makeDirectory(outDir)
         if positional.count > 1 {
             TunerArtwork.directory = URL(fileURLWithPath: positional[1], isDirectory: true)

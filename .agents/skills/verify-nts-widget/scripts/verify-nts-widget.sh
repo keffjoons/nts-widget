@@ -398,9 +398,10 @@ cmd_render() {
   fi
 
   local render_log="$out_dir/render-preview.log"
-  local motion_args=()
-  [[ ${#expected_motion[@]} -gt 0 ]] && motion_args=(--motion-dir "$motion_dir")
-  if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" ${motion_args[@]+"${motion_args[@]}"} 2>&1 | tee "$render_log"; then
+  local render_args=()
+  [[ ${#expected_motion[@]} -gt 0 ]] && render_args+=(--motion-dir "$motion_dir")
+  [[ -d "$repo/Fonts" ]] && render_args+=(--fonts-dir "$repo/Fonts")
+  if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" ${render_args[@]+"${render_args[@]}"} 2>&1 | tee "$render_log"; then
     die "renderer exited non-zero (log: $render_log)"
   fi
 
