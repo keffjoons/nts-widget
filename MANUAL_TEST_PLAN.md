@@ -29,11 +29,12 @@ installed widget can show.
 
 1. Add the `NTS Radio` widget to the desktop in medium and in large.
 2. Confirm the faceplate renders (not a blank black rectangle): full-width
-   anodized shell with clean rounded outer bevel, channel stack with an
-   unnumbered crimson NTS 1 button above an unnumbered bone NTS 2 button on
-   the left (no `1` / `2` badges anywhere), the dial unit with the 16-glyph
-   mixtape ring, the brushed centre cap, and the recessed circular AirPlay
-   button in the bottom-right corner.
+   anodized shell with clean rounded outer bevel, an unnumbered crimson NTS 1
+   button and an unnumbered bone NTS 2 button on the left (no `1` / `2` badges
+   anywhere), the dial unit with the 16-glyph mixtape ring, the brushed centre
+   cap, and the recessed circular AirPlay button in the bottom-right corner.
+   The channel buttons sit differently per size: in medium, NTS 1 is to the
+   left of NTS 2, side by side; in large, NTS 1 is stacked above NTS 2.
 3. In both sizes, confirm the recessed readout shows two rows at all times, in
    every state (idle, playing, paused, connecting, failed, mixtape): NTS 1 with
    a red cue bar and tint above NTS 2 with a white/bone cue bar and tint, each
