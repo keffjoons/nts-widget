@@ -30,26 +30,40 @@ EXPECTED_HARDWARE_PREVIEWS=(
   "06-medium-mixtape-paused.png:676:296"
 )
 
-# Simplified faceplate with the sliding live ticker (PR #3).
-EXPECTED_TICKER_PREVIEWS=(
-  "01-medium-nts1-ticker1.png:676:296"
-  "02-medium-nts1-ticker2.png:676:296"
-  "03-medium-mixtape-ticker1.png:676:296"
-  "04-medium-mixtape-ticker2.png:676:296"
-  "05-large-nts1-ticker1.png:676:708"
-  "06-large-nts1-ticker2.png:676:708"
-  "07-large-mixtape-ticker1.png:676:708"
-  "08-large-mixtape-ticker2.png:676:708"
-  "09-medium-mixtape-paused.png:676:296"
-  "10-medium-long-title.png:676:296"
-  "11-medium-missing-metadata.png:676:296"
-  "12-large-long-title.png:676:708"
-  "13-large-missing-metadata.png:676:708"
-  "14-medium-mixtape-long-name.png:676:296"
-  "15-large-mixtape-long-name.png:676:708"
-  "16-large-mixtape-paused.png:676:708"
-  "17-medium-mixtape-connecting.png:676:296"
-  "18-large-idle.png:676:708"
+# Simplified faceplate with two permanent live lanes (PR #3).
+EXPECTED_TWO_LANE_PREVIEWS=(
+  "01-medium-nts1-playing.png:676:296"
+  "02-medium-nts2-playing.png:676:296"
+  "03-medium-mixtape-playing.png:676:296"
+  "04-medium-mixtape-paused.png:676:296"
+  "05-medium-idle.png:676:296"
+  "06-medium-short-titles.png:676:296"
+  "07-medium-long-and-missing.png:676:296"
+  "08-medium-reduce-motion.png:676:296"
+  "09-medium-mixtape-connecting.png:676:296"
+  "10-large-nts1-playing.png:676:708"
+  "11-large-nts2-playing.png:676:708"
+  "12-large-mixtape-playing.png:676:708"
+  "13-large-mixtape-paused.png:676:708"
+  "14-large-idle.png:676:708"
+  "15-large-long-and-missing.png:676:708"
+  "16-large-nts1-failed.png:676:708"
+)
+
+# Right-to-left marquee scrub frames and looping GIFs for the two-lane layout.
+EXPECTED_TWO_LANE_MOTION=(
+  "medium-marquee-rtl-000.png:676:296"
+  "medium-marquee-rtl-025.png:676:296"
+  "medium-marquee-rtl-050.png:676:296"
+  "medium-marquee-rtl-075.png:676:296"
+  "medium-marquee-rtl-100.png:676:296"
+  "medium-marquee-rtl.gif:676:296"
+  "large-marquee-rtl-000.png:676:708"
+  "large-marquee-rtl-025.png:676:708"
+  "large-marquee-rtl-050.png:676:708"
+  "large-marquee-rtl-075.png:676:708"
+  "large-marquee-rtl-100.png:676:708"
+  "large-marquee-rtl.gif:676:708"
 )
 
 usage() {
@@ -61,7 +75,7 @@ Commands:
   build-preview  Compile scripts/render-v2.swift with Shared/ sources into scratch dir.
   test           Run xcodebuild unit tests with isolated DerivedData and persistent logs/xcresult.
                  Refuses to run unless the host app skips its services under XCTest.
-  render         Build and run the renderer, validate the layout's exact PNG set, write manifest.
+  render         Build and run the renderer, validate the layout's exact PNG (and motion) set, write manifest.
   run            Execute doctor, test, render, and scratch cleanup end to end.
   cleanup        Delete only the disposable scratch directory. Never deletes evidence.
 
@@ -210,8 +224,8 @@ preview_layout() {
   local chrome="$1/Shared/TunerChrome.swift"
   if [[ ! -f "$chrome" ]]; then
     echo "unknown"
-  elif grep -qE '^enum LiveTickerChannel[: ]' "$chrome"; then
-    echo "ticker"
+  elif grep -qE '^enum LiveLane[: ]' "$chrome"; then
+    echo "two-lane"
   elif grep -qE '^[[:space:]]*var usesContainerShape: Bool[[:space:]]*=' "$chrome"; then
     echo "hardware"
   else
@@ -358,17 +372,21 @@ cmd_render() {
   assert_outside_repo "out-dir" "$repo" "$out_dir"
   scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
 
-  local layout expected_previews
+  local layout expected_previews expected_motion=()
   layout="$(preview_layout "$repo")"
   case "$layout" in
     hardware) expected_previews=("${EXPECTED_HARDWARE_PREVIEWS[@]}") ;;
-    ticker) expected_previews=("${EXPECTED_TICKER_PREVIEWS[@]}") ;;
+    two-lane)
+      expected_previews=("${EXPECTED_TWO_LANE_PREVIEWS[@]}")
+      expected_motion=("${EXPECTED_TWO_LANE_MOTION[@]}")
+      ;;
     *) die "unrecognized TunerWidgetView layout in $repo/Shared/TunerChrome.swift; add its PNG set to verify-nts-widget.sh" ;;
   esac
 
   local previews_dir="$out_dir/previews"
-  if compgen -G "$previews_dir/*.png" >/dev/null; then
-    die "previews already exist in $previews_dir (use a fresh --out-dir)"
+  local motion_dir="$out_dir/motion"
+  if compgen -G "$previews_dir/*.png" >/dev/null || compgen -G "$motion_dir/*" >/dev/null; then
+    die "previews already exist in $previews_dir or $motion_dir (use a fresh --out-dir)"
   fi
   mkdir -p "$previews_dir" "$scratch"
 
@@ -380,34 +398,61 @@ cmd_render() {
   fi
 
   local render_log="$out_dir/render-preview.log"
-  if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" 2>&1 | tee "$render_log"; then
+  local motion_args=()
+  [[ ${#expected_motion[@]} -gt 0 ]] && motion_args=(--motion-dir "$motion_dir")
+  if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" ${motion_args[@]+"${motion_args[@]}"} 2>&1 | tee "$render_log"; then
     die "renderer exited non-zero (log: $render_log)"
   fi
 
   local manifest="$previews_dir/manifest.txt"
   printf '# layout=%s renderer=%s\n' "$layout" "$PREVIEW_RENDERER" > "$manifest"
-  local entry name exp_w exp_h png_path bytes act_w act_h expected_names=" "
-  for entry in "${expected_previews[@]}"; do
-    IFS=':' read -r name exp_w exp_h <<< "$entry"
-    expected_names+="$name "
-    png_path="$previews_dir/$name"
-    [[ -s "$png_path" ]] || die "missing or empty preview PNG: $png_path"
-    bytes="$(stat -f %z "$png_path")"
-    act_w="$(sips -g pixelWidth "$png_path" | awk '/pixelWidth:/ { print $2 }')"
-    act_h="$(sips -g pixelHeight "$png_path" | awk '/pixelHeight:/ { print $2 }')"
-    if [[ "$act_w" != "$exp_w" || "$act_h" != "$exp_h" ]]; then
-      die "unexpected dimensions for $png_path: got ${act_w}x${act_h}, expected ${exp_w}x${exp_h}"
-    fi
-    printf '%s %sx%s %s bytes\n' "$png_path" "$act_w" "$act_h" "$bytes" >> "$manifest"
-  done
+  validate_image_set "$previews_dir" "$layout" "$manifest" "${expected_previews[@]}"
 
-  for png_path in "$previews_dir"/*.png; do
-    name="$(basename "$png_path")"
-    [[ "$expected_names" == *" $name "* ]] || die "unexpected preview PNG for $layout layout: $png_path"
-  done
+  if [[ ${#expected_motion[@]} -gt 0 ]]; then
+    validate_image_set "$motion_dir" "$layout" "$manifest" "${expected_motion[@]}"
+    local family frames
+    for family in medium large; do
+      # Progress 1.0 is one whole loop, so it must draw the same pixels as 0.0.
+      cmp -s "$motion_dir/$family-marquee-rtl-000.png" "$motion_dir/$family-marquee-rtl-100.png" \
+        || die "$family marquee loop is not seamless: progress 0 and 1 frames differ"
+      cmp -s "$motion_dir/$family-marquee-rtl-000.png" "$motion_dir/$family-marquee-rtl-050.png" \
+        && die "$family marquee does not move: progress 0 and 0.5 frames are identical"
+      frames="$(awk -v gif="$motion_dir/$family-marquee-rtl.gif" '$1 == "wrote" && $2 == gif { gsub(/[()]/, "", $3); print $3 }' "$render_log")"
+      [[ "$frames" =~ ^[0-9]+$ && "$frames" -ge 8 ]] || die "$family-marquee-rtl.gif has '${frames:-no}' frames (need >= 8)"
+      echo "$family marquee: seamless loop, $frames GIF frames"
+    done
+  fi
 
   echo "preview_count: ${#expected_previews[@]}"
+  echo "motion_count: ${#expected_motion[@]}"
   echo "preview_manifest: $manifest"
+}
+
+# Fail unless <dir> holds exactly the expected files, each non-empty and of
+# the expected pixel size. Appends one manifest line per file.
+validate_image_set() {
+  local dir="$1" layout="$2" manifest="$3"
+  shift 3
+  local entry name exp_w exp_h path bytes act_w act_h expected_names=" "
+  for entry in "$@"; do
+    IFS=':' read -r name exp_w exp_h <<< "$entry"
+    expected_names+="$name "
+    path="$dir/$name"
+    [[ -s "$path" ]] || die "missing or empty image: $path"
+    bytes="$(stat -f %z "$path")"
+    act_w="$(sips -g pixelWidth "$path" | awk '/pixelWidth:/ { print $2 }')"
+    act_h="$(sips -g pixelHeight "$path" | awk '/pixelHeight:/ { print $2 }')"
+    if [[ "$act_w" != "$exp_w" || "$act_h" != "$exp_h" ]]; then
+      die "unexpected dimensions for $path: got ${act_w}x${act_h}, expected ${exp_w}x${exp_h}"
+    fi
+    printf '%s %sx%s %s bytes\n' "$path" "$act_w" "$act_h" "$bytes" >> "$manifest"
+  done
+
+  for path in "$dir"/*; do
+    name="$(basename "$path")"
+    [[ "$name" == "manifest.txt" ]] && continue
+    [[ "$expected_names" == *" $name "* ]] || die "unexpected file for $layout layout: $path"
+  done
 }
 
 cmd_test() {
@@ -471,6 +516,9 @@ cmd_test() {
     die "xcodebuild test failed with exit $status (log: $test_log)"
   fi
   grep -q "$XCTEST_GUARD_LOG" "$test_log" || die "test host never logged '$XCTEST_GUARD_LOG' (log: $test_log)"
+  if grep -qE "Test Case .* skipped|tests? skipped" "$test_log"; then
+    die "xcodebuild test skipped tests; every test must run (log: $test_log)"
+  fi
 
   echo "xctest_host_guard_log: ok"
   echo "tests: $(grep -E 'Executed [0-9]+ tests?, with' "$test_log" | tail -n 1 | sed 's/^[[:space:]]*//')"

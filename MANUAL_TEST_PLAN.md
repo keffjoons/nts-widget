@@ -33,8 +33,11 @@ installed widget can show.
    crimson `1` and bone `2` buttons on the left, the dial unit with the
    16-glyph mixtape ring, the brushed centre cap, and the AirPlay icon in the
    bottom-right corner.
-3. In large, confirm the readout deck below the faceplate: station, state,
-   and the NTS 1 / NTS 2 show rows inside the rounded recessed tray.
+3. In both sizes, confirm the recessed readout shows two rows at all times:
+   NTS 1 (red cue) above NTS 2 (bone cue), each with its live show title or
+   a muted `Live radio`. No mixtape name appears, even while a mixtape plays.
+4. With a title too long for its row, confirm it slides right to left in a
+   loop; a title that fits stays still. With Reduce Motion on, both stay still.
 
 ## Faceplate controls
 
@@ -49,7 +52,7 @@ Run each in both medium and large.
    picker popover near the pointer. Choosing an AirPlay output routes only NTS
    Radio audio without switching system-wide macOS output. Dismissing closes the
    transient picker panel cleanly.
-5. In large, the readout deck NTS 1 / NTS 2 rows behave like the faceplate
+5. Tapping the NTS 1 / NTS 2 readout rows behaves like the faceplate
    channel buttons.
 
 ## Playback flow
@@ -85,6 +88,6 @@ Run each in both medium and large.
 ## Failure path
 
 1. Disable network temporarily.
-2. Tap a channel: the failed source's LED turns red; in large the readout
-   says so.
+2. Tap a channel: the failed source's LED turns red; in large that
+   channel's readout row says `No signal — tap to retry`.
 3. Re-enable network and tap again: playback recovers.

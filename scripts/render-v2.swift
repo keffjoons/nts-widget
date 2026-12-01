@@ -38,54 +38,37 @@ struct PreviewRenderer {
             fputs("usage: render-v2 <output-dir> [mixtape-icons-dir] [--motion-dir <dir>]\n", stderr)
             exit(1)
         }
-        do {
-            try FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
-        } catch {
-            fputs("cannot create \(outDir): \(error.localizedDescription)\n", stderr)
-            exit(1)
-        }
+        makeDirectory(outDir)
         if positional.count > 1 {
             TunerArtwork.directory = URL(fileURLWithPath: positional[1], isDirectory: true)
         }
 
         let calendar = Calendar.current
         let until = calendar.date(from: DateComponents(calendar: calendar, hour: 13, minute: 0)) ?? Date()
-        let nts1 = TunerSnapshot.ChannelInfo(
-            title: "Soup To Nuts w/ babyschön",
-            location: "London",
-            end: until,
-            nextTitle: "Ayo Edebiri",
-            nextStart: until
-        )
-        let nts2 = TunerSnapshot.ChannelInfo(
-            title: "Bibio & Dorian Concept",
-            location: "London",
-            end: until,
-            nextTitle: "A spiritual journey w/ OLA...",
-            nextStart: until
-        )
-        let longTitleNTS1 = TunerSnapshot.ChannelInfo(
-            title: "GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE",
-            location: "Belfast",
-            end: until,
-            nextTitle: nil,
-            nextStart: nil
-        )
-        let emptyChannel = TunerSnapshot.ChannelInfo()
+        func channel(_ title: String?, _ location: String? = "London") -> TunerSnapshot.ChannelInfo {
+            TunerSnapshot.ChannelInfo(title: title, location: location, end: title == nil ? nil : until)
+        }
+        let nts1 = channel("Soup To Nuts w/ babyschön")
+        let nts2 = channel("Bibio & Dorian Concept")
+        let shortNTS1 = channel("Lower Leisure")
+        let shortNTS2 = channel("Zakia")
+        let longNTS1 = channel("GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE", "Belfast")
+        let missing = TunerSnapshot.ChannelInfo()
 
         func snapshot(
             _ current: Station?,
-            dialed: Station,
+            dialed: Station = .poolside,
             playing: Bool = true,
             connecting: Bool = false,
+            failed: Bool = false,
             ch1: TunerSnapshot.ChannelInfo = nts1,
             ch2: TunerSnapshot.ChannelInfo = nts2
         ) -> TunerSnapshot {
             TunerSnapshot(
                 current: current,
-                isPlaying: playing && !connecting,
+                isPlaying: playing && !connecting && !failed,
                 isConnecting: connecting,
-                failed: false,
+                failed: failed,
                 dialedMixtape: dialed,
                 volume: 1.0,
                 nts1: ch1,
@@ -93,122 +76,78 @@ struct PreviewRenderer {
             )
         }
 
-        let nts1Playing = snapshot(.nts1, dialed: .poolside)
+        let nts1Playing = snapshot(.nts1)
+        let nts2Playing = snapshot(.nts2)
         let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime)
         let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, playing: false)
-        let mixtapeLongName = snapshot(.fieldRecordings, dialed: .fieldRecordings)
         let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, playing: false, connecting: true)
-        let idleState = snapshot(nil, dialed: .poolside, playing: false)
-        let longAndMissing = snapshot(.nts2, dialed: .sheetMusic, ch1: longTitleNTS1, ch2: emptyChannel)
+        let idle = snapshot(nil, playing: false)
+        let shortTitles = snapshot(.fieldRecordings, dialed: .fieldRecordings, ch1: shortNTS1, ch2: shortNTS2)
+        let longAndMissing = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: longNTS1, ch2: missing)
+        let nts1Failed = snapshot(.nts1, playing: false, failed: true)
 
         let medium = CGSize(width: 338, height: 148)
         let large = CGSize(width: 338, height: 354)
 
-        func card(
-            _ family: WidgetFamily,
-            _ snap: TunerSnapshot,
-            ticker: LiveTickerChannel,
-            size: CGSize,
-            transition: TickerTransitionPreview? = nil
-        ) -> some View {
-            TunerWidgetView(
+        func card(_ family: WidgetFamily, _ snap: TunerSnapshot, _ marquee: MarqueePosition = MarqueePosition(progress: 0)) -> some View {
+            let size = family == .systemLarge ? large : medium
+            return TunerWidgetView(
                 snapshot: snap,
                 family: family,
                 actions: .none,
-                tickerChannel: ticker,
-                usesContainerShape: false,
-                transitionPreview: transition
+                marquee: marquee,
+                usesContainerShape: false
             )
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
 
-        // Standard states showing both station entries (NTS 1 and NTS 2) independent of active stream.
-        write(card(.systemMedium, nts1Playing, ticker: .nts1, size: medium), "\(outDir)/01-medium-nts1-ticker1.png")
-        write(card(.systemMedium, nts1Playing, ticker: .nts2, size: medium), "\(outDir)/02-medium-nts1-ticker2.png")
-        write(card(.systemMedium, mixtapePlaying, ticker: .nts1, size: medium), "\(outDir)/03-medium-mixtape-ticker1.png")
-        write(card(.systemMedium, mixtapePlaying, ticker: .nts2, size: medium), "\(outDir)/04-medium-mixtape-ticker2.png")
-        write(card(.systemLarge, nts1Playing, ticker: .nts1, size: large), "\(outDir)/05-large-nts1-ticker1.png")
-        write(card(.systemLarge, nts1Playing, ticker: .nts2, size: large), "\(outDir)/06-large-nts1-ticker2.png")
-        write(card(.systemLarge, mixtapePlaying, ticker: .nts1, size: large), "\(outDir)/07-large-mixtape-ticker1.png")
-        write(card(.systemLarge, mixtapePlaying, ticker: .nts2, size: large), "\(outDir)/08-large-mixtape-ticker2.png")
-        write(card(.systemMedium, mixtapePaused, ticker: .nts1, size: medium), "\(outDir)/09-medium-mixtape-paused.png")
-        // Long title truncation + missing metadata fallback states.
-        write(card(.systemMedium, longAndMissing, ticker: .nts1, size: medium), "\(outDir)/10-medium-long-title.png")
-        write(card(.systemMedium, longAndMissing, ticker: .nts2, size: medium), "\(outDir)/11-medium-missing-metadata.png")
-        write(card(.systemLarge, longAndMissing, ticker: .nts1, size: large), "\(outDir)/12-large-long-title.png")
-        write(card(.systemLarge, longAndMissing, ticker: .nts2, size: large), "\(outDir)/13-large-missing-metadata.png")
-        // Long active mixtape name, paused large mixtape, connecting mixtape, and idle standby.
-        write(card(.systemMedium, mixtapeLongName, ticker: .nts1, size: medium), "\(outDir)/14-medium-mixtape-long-name.png")
-        write(card(.systemLarge, mixtapeLongName, ticker: .nts1, size: large), "\(outDir)/15-large-mixtape-long-name.png")
-        write(card(.systemLarge, mixtapePaused, ticker: .nts2, size: large), "\(outDir)/16-large-mixtape-paused.png")
-        write(card(.systemMedium, mixtapeConnecting, ticker: .nts2, size: medium), "\(outDir)/17-medium-mixtape-connecting.png")
-        write(card(.systemLarge, idleState, ticker: .nts1, size: large), "\(outDir)/18-large-idle.png")
+        // Both live lanes in every state; overflowing titles pinned at the
+        // start of their loop (progress 0).
+        write(card(.systemMedium, nts1Playing), "\(outDir)/01-medium-nts1-playing.png")
+        write(card(.systemMedium, nts2Playing), "\(outDir)/02-medium-nts2-playing.png")
+        write(card(.systemMedium, mixtapePlaying), "\(outDir)/03-medium-mixtape-playing.png")
+        write(card(.systemMedium, mixtapePaused), "\(outDir)/04-medium-mixtape-paused.png")
+        write(card(.systemMedium, idle), "\(outDir)/05-medium-idle.png")
+        write(card(.systemMedium, shortTitles), "\(outDir)/06-medium-short-titles.png")
+        write(card(.systemMedium, longAndMissing), "\(outDir)/07-medium-long-and-missing.png")
+        write(
+            card(.systemMedium, longAndMissing, MarqueePosition(progress: 0.5, reduceMotion: true)),
+            "\(outDir)/08-medium-reduce-motion.png"
+        )
+        write(card(.systemMedium, mixtapeConnecting), "\(outDir)/09-medium-mixtape-connecting.png")
+        write(card(.systemLarge, nts1Playing), "\(outDir)/10-large-nts1-playing.png")
+        write(card(.systemLarge, nts2Playing), "\(outDir)/11-large-nts2-playing.png")
+        write(card(.systemLarge, mixtapePlaying), "\(outDir)/12-large-mixtape-playing.png")
+        write(card(.systemLarge, mixtapePaused), "\(outDir)/13-large-mixtape-paused.png")
+        write(card(.systemLarge, idle), "\(outDir)/14-large-idle.png")
+        write(card(.systemLarge, longAndMissing), "\(outDir)/15-large-long-and-missing.png")
+        write(card(.systemLarge, nts1Failed), "\(outDir)/16-large-nts1-failed.png")
 
-        if let motionDir {
-            do {
-                try FileManager.default.createDirectory(atPath: motionDir, withIntermediateDirectories: true)
-            } catch {
-                fputs("cannot create \(motionDir): \(error.localizedDescription)\n", stderr)
-                exit(1)
+        guard let motionDir else { return }
+        makeDirectory(motionDir)
+        // One full right-to-left loop per lane. Progress 1.0 must draw the
+        // same pixels as 0.0, which is what makes the loop seamless.
+        let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: longNTS1, ch2: nts2)
+        for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
+            for (tag, progress) in [("000", 0.0), ("025", 0.25), ("050", 0.5), ("075", 0.75), ("100", 1.0)] {
+                write(card(family, marqueeState, MarqueePosition(progress: progress)), "\(motionDir)/\(name)-marquee-rtl-\(tag).png")
             }
-            renderMotionProof(
-                motionDir: motionDir,
-                snapshot: mixtapePlaying,
-                medium: medium,
-                large: large,
-                cardBuilder: card
-            )
+            let frameCount = 32
+            let frames = (0..<frameCount).map { index in
+                (renderCGImage(card(family, marqueeState, MarqueePosition(progress: Double(index) / Double(frameCount)))), 0.08)
+            }
+            writeGIF(frames: frames, path: "\(motionDir)/\(name)-marquee-rtl.gif")
         }
     }
 
-    @MainActor
-    static func renderMotionProof<V: View>(
-        motionDir: String,
-        snapshot: TunerSnapshot,
-        medium: CGSize,
-        large: CGSize,
-        cardBuilder: (WidgetFamily, TunerSnapshot, LiveTickerChannel, CGSize, TickerTransitionPreview?) -> V
-    ) {
-        let slideProgresses: [(String, CGFloat)] = [
-            ("000", 0.0), ("025", 0.25), ("050", 0.5), ("075", 0.75), ("100", 1.0)
-        ]
-        var mediumSlideImages: [(CGImage, Double)] = []
-        var largeSlideImages: [(CGImage, Double)] = []
-
-        for (tag, progress) in slideProgresses {
-            let preview = TickerTransitionPreview(from: .nts1, to: .nts2, progress: progress, reduceMotion: false)
-            let medImg = renderCGImage(cardBuilder(.systemMedium, snapshot, .nts2, medium, preview))
-            writeCGImage(medImg, "\(motionDir)/medium-slide-\(tag).png")
-            mediumSlideImages.append((medImg, (progress == 0 || progress == 1) ? 1.1 : 0.12))
-
-            let lgImg = renderCGImage(cardBuilder(.systemLarge, snapshot, .nts2, large, preview))
-            writeCGImage(lgImg, "\(motionDir)/large-slide-\(tag).png")
-            largeSlideImages.append((lgImg, (progress == 0 || progress == 1) ? 1.1 : 0.12))
+    static func makeDirectory(_ path: String) {
+        do {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        } catch {
+            fputs("cannot create \(path): \(error.localizedDescription)\n", stderr)
+            exit(1)
         }
-
-        // Return leg (NTS 2 -> NTS 1) for continuous GIF loop proof.
-        for progress in [CGFloat(0.25), 0.5, 0.75] {
-            let back = TickerTransitionPreview(from: .nts2, to: .nts1, progress: progress, reduceMotion: false)
-            mediumSlideImages.append((renderCGImage(cardBuilder(.systemMedium, snapshot, .nts1, medium, back)), 0.12))
-            largeSlideImages.append((renderCGImage(cardBuilder(.systemLarge, snapshot, .nts1, large, back)), 0.12))
-        }
-
-        writeGIF(frames: mediumSlideImages, path: "\(motionDir)/medium-ticker-slide.gif")
-        writeGIF(frames: largeSlideImages, path: "\(motionDir)/large-ticker-slide.gif")
-
-        // Reduce Motion cross-fade proof (zero vertical displacement).
-        let reduceSteps: [(String, CGFloat)] = [("000", 0.0), ("050", 0.5), ("100", 1.0)]
-        var reduceImages: [(CGImage, Double)] = []
-        for (tag, progress) in reduceSteps {
-            let preview = TickerTransitionPreview(from: .nts1, to: .nts2, progress: progress, reduceMotion: true)
-            let img = renderCGImage(cardBuilder(.systemMedium, snapshot, .nts2, medium, preview))
-            writeCGImage(img, "\(motionDir)/medium-reduce-motion-\(tag).png")
-            reduceImages.append((img, (progress == 0 || progress == 1) ? 1.1 : 0.18))
-        }
-        let backMid = TickerTransitionPreview(from: .nts2, to: .nts1, progress: 0.5, reduceMotion: true)
-        reduceImages.append((renderCGImage(cardBuilder(.systemMedium, snapshot, .nts1, medium, backMid)), 0.18))
-        writeGIF(frames: reduceImages, path: "\(motionDir)/medium-ticker-reduce-motion.gif")
     }
 
     @MainActor

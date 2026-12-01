@@ -1,21 +1,23 @@
 import SwiftUI
 import WidgetKit
-#if canImport(AppKit)
 import AppKit
-#endif
+import CoreText
 
 // Hardware-style NTS Radio faceplate widget: channel 1 & 2 concave buttons,
 // the 16-mixtape knurled jog-wheel, a bottom-right AirPlay output picker, and
-// one shared sliding now-playing readout that rotates between NTS 1 and NTS 2
-// via pre-scheduled WidgetKit timeline entries (no timers or infinite loops).
-// Every control is a `Link` to an ntsradio:// URL handled by the host app —
-// see Shared/WidgetAction.swift. Render-path I/O (see `TunerArtwork`) is
-// local bundled artwork only (cached in memory; zero network I/O, timers,
-// infinite animations, or host IPC).
+// a recessed readout with two permanent live rows (NTS 1 red above, NTS 2
+// bone below) whatever is playing. A title wider than its lane loops right
+// to left, stepped by pre-computed WidgetKit timeline entries (no timers or
+// infinite animations). Every control is a `Link` to an ntsradio:// URL
+// handled by the host app — see Shared/WidgetAction.swift. Render-path I/O
+// (see `TunerArtwork`) is local bundled artwork only (cached in memory; zero
+// network I/O, timers, infinite animations, or host IPC).
 
-// MARK: - Snapshot & live ticker model
+// MARK: - Snapshot & live lanes
 
-enum LiveTickerChannel: Int, CaseIterable, Equatable, Sendable {
+/// One permanent row of the readout: NTS 1 on top, NTS 2 below, independent
+/// of which stream (live channel or mixtape) is playing.
+enum LiveLane: Int, CaseIterable, Sendable {
     case nts1 = 0
     case nts2 = 1
 
@@ -26,13 +28,7 @@ enum LiveTickerChannel: Int, CaseIterable, Equatable, Sendable {
         }
     }
 
-    var next: LiveTickerChannel {
-        switch self {
-        case .nts1: return .nts2
-        case .nts2: return .nts1
-        }
-    }
-
+    /// Matches the channel's concave button: red for NTS 1, bone for NTS 2.
     var cueColor: Color {
         switch self {
         case .nts1: return Theme.Hardware.redBowlBottom
@@ -41,80 +37,44 @@ enum LiveTickerChannel: Int, CaseIterable, Equatable, Sendable {
     }
 }
 
-/// One slide of the shared now-playing readout. Always bound to either NTS 1
-/// or NTS 2, independent of which stream (live channel or mixtape) is playing.
-struct NowPlayingTickerItem: Equatable, Sendable {
-    let channel: LiveTickerChannel
+/// What one lane shows: the channel's current show, or a muted fallback when
+/// its title is missing. Never a mixtape name.
+struct LiveLaneItem: Equatable, Sendable {
+    static let fallbackTitle = "Live radio"
+
+    let lane: LiveLane
     let title: String
-    let endTimeText: String?
+    /// Second line on the large readout, e.g. "London · until 13:00".
+    let detail: String?
     let isActive: Bool
     let isFault: Bool
     let isFallbackTitle: Bool
 
-    var station: Station { channel.station }
-    var accessibleTitle: String { title }
+    var station: Station { lane.station }
 
-    static let fallbackTitle = "Live radio"
-
-    static func make(
-        for channel: LiveTickerChannel,
-        snapshot: TunerSnapshot
-    ) -> NowPlayingTickerItem {
-        let station = channel.station
+    static func make(for lane: LiveLane, snapshot: TunerSnapshot) -> LiveLaneItem {
+        let station = lane.station
         let info = snapshot.info(for: station)
-        let trimmed = info.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTitle = (trimmed?.isEmpty == false) ? trimmed! : fallbackTitle
-        let endText = info.end.map { "–\($0.formatted(date: .omitted, time: .shortened))" }
+        let title = info.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isFault = snapshot.failed && snapshot.current == station
 
-        return NowPlayingTickerItem(
-            channel: channel,
-            title: resolvedTitle,
-            endTimeText: endText,
-            isActive: snapshot.isActive(station),
-            isFault: snapshot.failed && snapshot.current == station,
-            isFallbackTitle: trimmed?.isEmpty != false
-        )
-    }
-}
-
-/// Deterministic WidgetKit timeline schedule for the shared now-playing ticker.
-/// Pre-computes bounded entries within one 15-minute refresh window so chronod
-/// advances the carousel with zero timers, zero extra reload budget, and zero
-/// side effects on host audio playback.
-enum NowPlayingTickerSchedule {
-    static let dwellInterval: TimeInterval = 15
-    static let refreshWindow: TimeInterval = 15 * 60
-
-    struct Step: Equatable, Sendable {
-        let date: Date
-        let channel: LiveTickerChannel
-    }
-
-    /// Starts on NTS 2 when NTS 2 is currently selected so tapping channel 2
-    /// shows its programme immediately, then still alternates through both
-    /// channels on every subsequent dwell step.
-    static func initialChannel(for state: SharedPlayerState) -> LiveTickerChannel {
-        state.currentStation == .nts2 ? .nts2 : .nts1
-    }
-
-    static func steps(
-        startingAt start: Date,
-        state: SharedPlayerState,
-        dwell: TimeInterval = dwellInterval,
-        window: TimeInterval = refreshWindow
-    ) -> [Step] {
-        let safeDwell = max(1, dwell)
-        let count = max(2, Int((window / safeDwell).rounded(.down)))
-        var channel = initialChannel(for: state)
-        var result: [Step] = []
-        result.reserveCapacity(count)
-
-        for index in 0..<count {
-            let date = start.addingTimeInterval(Double(index) * safeDwell)
-            result.append(Step(date: date, channel: channel))
-            channel = channel.next
+        var parts: [String] = []
+        if let location = info.location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+            parts.append(location)
         }
-        return result
+        if let end = info.end {
+            parts.append("until \(end.formatted(date: .omitted, time: .shortened))")
+        }
+        let detail = isFault ? "No signal — tap to retry" : (parts.isEmpty ? nil : parts.joined(separator: " · "))
+
+        return LiveLaneItem(
+            lane: lane,
+            title: title.isEmpty ? fallbackTitle : title,
+            detail: detail,
+            isActive: snapshot.isActive(station),
+            isFault: isFault,
+            isFallbackTitle: title.isEmpty
+        )
     }
 }
 
@@ -169,13 +129,6 @@ struct TunerSnapshot: Equatable {
     /// Any Infinite Mixtape playing or connecting.
     var mixtapeIsOn: Bool { isOn && current.map { !$0.isLive } == true }
 
-    /// The mixtape currently playing or connecting (nil when idle, paused,
-    /// failed, or tuned to a live channel).
-    var activeMixtape: Station? {
-        guard mixtapeIsOn, !failed, let current, !current.isLive else { return nil }
-        return current
-    }
-
     /// The dialed mixtape's glyph glows only while it is playing or
     /// connecting, so it goes dark together with the mixtape LED on pause.
     func mixtapeGlows(_ station: Station) -> Bool {
@@ -193,8 +146,8 @@ struct TunerSnapshot: Equatable {
         }
     }
 
-    func tickerItem(for channel: LiveTickerChannel) -> NowPlayingTickerItem {
-        NowPlayingTickerItem.make(for: channel, snapshot: self)
+    func laneItem(for lane: LiveLane) -> LiveLaneItem {
+        LiveLaneItem.make(for: lane, snapshot: self)
     }
 }
 
@@ -287,59 +240,36 @@ private struct ActionLink<Label: View>: View {
 
 // MARK: - Widget layouts
 
-/// Optional transition scrub state used only by offscreen motion-proof renders
-/// to capture exact mid-transition frames without runtime timers.
-struct TickerTransitionPreview: Equatable {
-    let from: LiveTickerChannel
-    let to: LiveTickerChannel
-    /// Progress in 0...1 from `from` to `to`.
-    let progress: CGFloat
-    let reduceMotion: Bool
-}
-
 struct TunerWidgetView: View {
     let snapshot: TunerSnapshot
     let family: WidgetFamily
     var actions: TunerActions = .widget
-    /// Active live channel displayed in the shared sliding now-playing slot.
-    var tickerChannel: LiveTickerChannel = .nts1
+    /// Marquee step from the timeline entry, or a pinned progress for
+    /// offscreen renders.
+    var marquee = MarqueePosition()
     /// True inside WidgetKit so the outer metallic rim follows the system's
     /// `ContainerRelativeShape`. False in offscreen previews, which use the
     /// matching continuous `widgetCornerRadius`.
     var usesContainerShape: Bool = true
-    /// Nil during normal rendering; set only by offscreen motion-proof frames.
-    var transitionPreview: TickerTransitionPreview? = nil
 
     var body: some View {
         GeometryReader { geo in
             let layout = FaceplateLayout(widgetSize: geo.size, family: family)
-            if family == .systemLarge {
-                VStack(spacing: 0) {
-                    HardwareFaceplate(
-                        snapshot: snapshot,
-                        actions: actions,
-                        layout: layout,
-                        tickerChannel: tickerChannel,
-                        transitionPreview: transitionPreview
-                    )
-                    Seam(axis: .horizontal)
-                    ReadoutDeck(
-                        snapshot: snapshot,
-                        actions: actions,
-                        tickerChannel: tickerChannel,
-                        transitionPreview: transitionPreview
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Plate())
+            let readout = ReadoutLayout(widgetSize: geo.size, family: family)
+            ZStack(alignment: .topLeading) {
+                if family == .systemLarge {
+                    VStack(spacing: 0) {
+                        HardwareFaceplate(snapshot: snapshot, actions: actions, layout: layout)
+                        Seam(axis: .horizontal)
+                        Plate()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
+                    HardwareFaceplate(snapshot: snapshot, actions: actions, layout: layout)
                 }
-            } else {
-                HardwareFaceplate(
-                    snapshot: snapshot,
-                    actions: actions,
-                    layout: layout,
-                    tickerChannel: tickerChannel,
-                    transitionPreview: transitionPreview
-                )
+
+                LiveReadout(snapshot: snapshot, actions: actions, layout: readout, marquee: marquee)
+                    .position(x: readout.boxFrame.midX, y: readout.boxFrame.midY)
             }
         }
         .environment(\.colorScheme, .dark)
@@ -397,7 +327,7 @@ struct FaceplateLayout {
     }
 
     /// Large: the top ~70.6% (250 pt of 354 pt) is the hardware faceplate,
-    /// leaving a roomier single-ticker readout deck underneath.
+    /// leaving a roomy two-lane readout deck underneath.
     init(widgetSize: CGSize, family: WidgetFamily) {
         if family == .systemLarge {
             self.init(
@@ -417,10 +347,12 @@ struct FaceplateLayout {
     var plateWidth: CGFloat { size.width }
     var moduleHeight: CGFloat { (size.height - Self.seamWidth) / 2 }
     var mediumChannelWidth: CGFloat { (leftWidth - Self.seamWidth) / 2 }
-    var mediumTickerHeight: CGFloat { max(0, size.height - Self.mediumButtonsHeight - Self.seamWidth) }
+    var mediumReadoutHeight: CGFloat { max(0, size.height - Self.mediumButtonsHeight - Self.seamWidth) }
 
-    var mediumTickerFrame: CGRect {
-        CGRect(x: 0, y: Self.mediumButtonsHeight + Self.seamWidth, width: leftWidth, height: mediumTickerHeight)
+    /// Medium only: the left-column plate under the channel buttons that
+    /// holds the readout box (`ReadoutLayout`).
+    var mediumReadoutFrame: CGRect {
+        CGRect(x: 0, y: Self.mediumButtonsHeight + Self.seamWidth, width: leftWidth, height: mediumReadoutHeight)
     }
 
     var dialFrame: CGRect {
@@ -502,6 +434,149 @@ struct FaceplateLayout {
     }
 }
 
+// MARK: - Readout geometry & marquee
+
+/// The recessed readout box and its two lanes, shared by the views, the
+/// timeline provider (to decide whether any title has to slide), and tests.
+struct ReadoutLayout: Equatable {
+    static let cueWidth: CGFloat = 2.5
+    static let cueSpacing: CGFloat = 7
+    static let dividerHeight: CGFloat = 0.5
+
+    let family: WidgetFamily
+    /// Widget-space frame of the recessed box.
+    let boxFrame: CGRect
+
+    /// Medium: the box sits under the channel buttons in the left column.
+    /// Large: it fills the deck under the faceplate, inset 12 pt.
+    init(widgetSize: CGSize, family: WidgetFamily) {
+        self.family = family
+        let faceplate = FaceplateLayout(widgetSize: widgetSize, family: family)
+        if family == .systemLarge {
+            let top = faceplate.size.height + FaceplateLayout.seamWidth
+            let deck = CGRect(x: 0, y: top, width: widgetSize.width, height: max(0, widgetSize.height - top))
+            boxFrame = deck.insetBy(dx: 12, dy: 12)
+        } else {
+            let area = faceplate.mediumReadoutFrame
+            boxFrame = CGRect(
+                x: area.minX + 8,
+                y: area.minY + 6,
+                width: max(0, area.width - 15),
+                height: max(0, area.height - 14)
+            )
+        }
+    }
+
+    var cornerRadius: CGFloat { family == .systemLarge ? 10 : 12 }
+    var rowInset: CGFloat { family == .systemLarge ? 12 : 9 }
+    var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
+    var titleFontSize: CGFloat { family == .systemLarge ? 12 : 9.5 }
+    var titleFont: Font { .system(size: titleFontSize, weight: .medium) }
+
+    /// Visible width a title gets before it has to slide.
+    var laneWidth: CGFloat {
+        max(0, boxFrame.width - 2 * rowInset - Self.cueWidth - Self.cueSpacing)
+    }
+
+    /// CoreText advance width of `title` in the lane font, rounded up to a
+    /// whole point so marquee loops land on identical pixel positions.
+    func titleWidth(_ title: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: titleFontSize, weight: .medium)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
+        return ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+    }
+
+    func overflows(_ title: String) -> Bool { titleWidth(title) > laneWidth }
+}
+
+/// Where the marquee is. Timeline entries advance `step`; offscreen renders
+/// pin `progress` (0...1 of one loop) and may force `reduceMotion`.
+struct MarqueePosition: Equatable, Sendable {
+    var step: Int = 0
+    var progress: Double? = nil
+    var reduceMotion: Bool? = nil
+}
+
+/// Right-to-left marquee for a title wider than its lane. The track repeats
+/// the title in slots one `cycleLength` wide, so sliding left by exactly one
+/// cycle draws the same pixels as not sliding at all.
+enum LiveMarquee {
+    /// Space between the end of one copy and the start of the next. At least
+    /// `stepDistance`, so a loop's wrap step never exposes the track's end.
+    static let gap: CGFloat = 28
+    /// Seconds between timeline entries and the per-step linear animation
+    /// (WidgetKit caps widget animations at 2 s).
+    static let stepInterval: TimeInterval = 2
+    /// Points slid per step: 12 pt/s.
+    static let stepDistance: CGFloat = 24
+    static let trackCopies = 3
+
+    enum Presentation: Equatable {
+        /// Fits, or Reduce Motion is on: drawn once, still, tail-truncated.
+        case stationary
+        /// Slid left by `offset` (0..<cycleLength) within loop number `loop`.
+        case scrolling(offset: CGFloat, loop: Int, cycleLength: CGFloat)
+    }
+
+    static func presentation(
+        title: String,
+        layout: ReadoutLayout,
+        position: MarqueePosition,
+        reduceMotion: Bool
+    ) -> Presentation {
+        guard !reduceMotion, layout.overflows(title) else { return .stationary }
+        let cycle = layout.titleWidth(title) + gap
+        if let progress = position.progress {
+            return .scrolling(offset: CGFloat(min(1, max(0, progress))) * cycle, loop: 0, cycleLength: cycle)
+        }
+        let travelled = CGFloat(max(0, position.step)) * stepDistance
+        let loop = (travelled / cycle).rounded(.down)
+        return .scrolling(offset: travelled - loop * cycle, loop: Int(loop), cycleLength: cycle)
+    }
+}
+
+/// Timeline steps that drive the marquee. One entry when every title fits;
+/// otherwise one entry per `LiveMarquee.stepInterval` across the refresh
+/// window. Steps count from the reference date, so a reload continues the
+/// loop instead of restarting it. Every entry carries the same state, so
+/// stepping never touches playback.
+enum LiveMarqueeSchedule {
+    static let refreshWindow: TimeInterval = 15 * 60
+
+    struct Step: Equatable, Sendable {
+        let date: Date
+        let step: Int
+    }
+
+    static func needsMotion(state: SharedPlayerState, widgetSize: CGSize, family: WidgetFamily) -> Bool {
+        let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
+        let snapshot = TunerSnapshot.from(state)
+        return LiveLane.allCases.contains { layout.overflows(snapshot.laneItem(for: $0).title) }
+    }
+
+    static func steps(
+        startingAt start: Date,
+        needsMotion: Bool,
+        interval: TimeInterval = LiveMarquee.stepInterval,
+        window: TimeInterval = refreshWindow
+    ) -> [Step] {
+        let interval = max(1, interval)
+        let first = Int((start.timeIntervalSinceReferenceDate / interval).rounded(.down))
+        guard needsMotion else { return [Step(date: start, step: first)] }
+
+        var result = [Step(date: start, step: first)]
+        var step = first + 1
+        var date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
+        let end = start.addingTimeInterval(window)
+        while date < end {
+            result.append(Step(date: date, step: step))
+            step += 1
+            date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
+        }
+        return result
+    }
+}
+
 // MARK: - Chassis materials
 
 /// One anodised plate: micro-matte obsidian lit from the top-left. Outer bevel
@@ -546,8 +621,6 @@ private struct HardwareFaceplate: View {
     let snapshot: TunerSnapshot
     let actions: TunerActions
     let layout: FaceplateLayout
-    let tickerChannel: LiveTickerChannel
-    let transitionPreview: TickerTransitionPreview?
 
     var body: some View {
         let size = layout.size
@@ -594,21 +667,8 @@ private struct HardwareFaceplate: View {
 
                     Seam(axis: .horizontal)
 
-                    ZStack {
-                        Plate()
-                        NowPlayingTickerSlot(
-                            snapshot: snapshot,
-                            actions: actions,
-                            channel: tickerChannel,
-                            style: .mediumCompact,
-                            transitionPreview: transitionPreview
-                        )
-                        .padding(.leading, 8)
-                        .padding(.trailing, 7)
-                        .padding(.top, 6)
-                        .padding(.bottom, 8)
-                    }
-                    .frame(height: layout.mediumTickerHeight)
+                    Plate()
+                        .frame(height: layout.mediumReadoutHeight)
                 }
                 .frame(width: layout.leftWidth)
             }
@@ -1034,334 +1094,154 @@ private struct SilverCap: View {
     }
 }
 
-// MARK: - Shared sliding now-playing ticker
+// MARK: - Live readout (two permanent lanes)
 
-private enum TickerSlotStyle {
-    case mediumCompact
-    case mediumWithMixtape
-    case largeDeck
-
-    var cornerRadius: CGFloat { self == .largeDeck ? 10 : 14 }
-    var indicatorHeight: CGFloat {
-        switch self {
-        case .mediumCompact: return 18
-        case .mediumWithMixtape: return 10.5
-        case .largeDeck: return 13
-        }
-    }
-    var titleFontSize: CGFloat {
-        switch self {
-        case .mediumCompact: return 9.5
-        case .mediumWithMixtape: return 8.5
-        case .largeDeck: return 10
-        }
-    }
-    var titleColor: Color {
-        self == .mediumWithMixtape ? Theme.ink.opacity(0.76) : Theme.ink
-    }
-    var fallbackColor: Color {
-        self == .mediumWithMixtape ? Theme.muted.opacity(0.75) : Theme.muted
-    }
-    var ledSize: CGFloat { self == .largeDeck ? 4.5 : 4 }
-    var lineLimit: Int { self == .mediumCompact ? 2 : 1 }
-    var slotHeight: CGFloat {
-        switch self {
-        case .mediumCompact: return 36
-        case .mediumWithMixtape: return 15
-        case .largeDeck: return 26
-        }
-    }
-    var showsEndTime: Bool { self == .largeDeck }
-}
-
-/// One shared recessed now-playing readout that rotates between NTS 1 and NTS 2
-/// on the WidgetKit timeline. Slides vertically by default and switches to an
-/// opacity cross-fade when Reduce Motion is enabled. On medium, displays a
-/// compact active mixtape header inside the same recessed window while a
-/// mixtape is playing or connecting.
-private struct NowPlayingTickerSlot: View {
-    @Environment(\.accessibilityReduceMotion) private var environmentReduceMotion
-
+/// The recessed readout box: NTS 1 on top, NTS 2 below, in every state.
+private struct LiveReadout: View {
     let snapshot: TunerSnapshot
     let actions: TunerActions
-    let channel: LiveTickerChannel
-    let style: TickerSlotStyle
-    let transitionPreview: TickerTransitionPreview?
+    let layout: ReadoutLayout
+    let marquee: MarqueePosition
 
     var body: some View {
-        let activeChannel = transitionPreview?.to ?? channel
-        let activeItem = snapshot.tickerItem(for: activeChannel)
-        let reduceMotion = transitionPreview?.reduceMotion ?? environmentReduceMotion
-
-        if style == .mediumCompact, let mixtape = snapshot.activeMixtape {
-            VStack(spacing: 4) {
-                ActionLink(actions: actions, destination: actions.play(mixtape)) {
-                    HStack(spacing: 5.5) {
-                        StationIcon(station: mixtape)
-                            .frame(width: 11, height: 11)
-                            .foregroundStyle(Color.white)
-                            .shadow(color: .white.opacity(0.5), radius: 1.5)
-
-                        Text(mixtape.displayName)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                        StatusLED(isOn: true, fault: false, size: 4)
-                    }
-                    .frame(height: 15)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(mixtape.displayName)
-                .accessibilityValue(snapshot.isConnecting ? "Connecting" : "Playing")
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 0.5)
-
-                ActionLink(actions: actions, destination: actions.play(activeItem.station)) {
-                    HStack(spacing: 5) {
-                        tickerContent(
-                            activeItem: activeItem,
-                            reduceMotion: reduceMotion,
-                            rowStyle: .mediumWithMixtape
-                        )
-                        TickerPageIndicator(activeChannel: activeItem.channel, compact: true)
-                            .frame(width: 5.5)
-                    }
-                    .frame(height: TickerSlotStyle.mediumWithMixtape.slotHeight)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("\(activeItem.station.displayName), \(activeItem.accessibleTitle)")
-                .accessibilityValue("")
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .background(recessedShell)
-        } else {
-            ActionLink(actions: actions, destination: actions.play(activeItem.station)) {
-                HStack(spacing: 6) {
-                    tickerContent(
-                        activeItem: activeItem,
-                        reduceMotion: reduceMotion,
-                        rowStyle: style
-                    )
-
-                    StatusLED(isOn: activeItem.isActive, fault: activeItem.isFault, size: style.ledSize)
-
-                    TickerPageIndicator(activeChannel: activeItem.channel, compact: false)
-                }
-                .padding(.horizontal, style == .largeDeck ? 10 : 9)
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, maxHeight: style == .largeDeck ? 34 : .infinity, alignment: .leading)
-                .background(recessedShell)
-                .contentShape(RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous))
-            }
-            .accessibilityLabel("\(activeItem.station.displayName), \(activeItem.accessibleTitle)")
-            .accessibilityValue(activeItem.isActive ? "Playing" : "")
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
+        VStack(spacing: 0) {
+            LiveLaneRow(item: snapshot.laneItem(for: .nts1), actions: actions, layout: layout, marquee: marquee)
+                .frame(height: layout.rowHeight)
+            Rectangle()
+                .fill(Color.black.opacity(0.6))
+                .frame(height: ReadoutLayout.dividerHeight)
+            LiveLaneRow(item: snapshot.laneItem(for: .nts2), actions: actions, layout: layout, marquee: marquee)
+                .frame(height: layout.rowHeight)
         }
-    }
-
-    @ViewBuilder
-    private func tickerContent(
-        activeItem: NowPlayingTickerItem,
-        reduceMotion: Bool,
-        rowStyle: TickerSlotStyle
-    ) -> some View {
-        ZStack(alignment: .leading) {
-            if let preview = transitionPreview {
-                let outgoing = snapshot.tickerItem(for: preview.from)
-                let incoming = snapshot.tickerItem(for: preview.to)
-                let p = min(1, max(0, preview.progress))
-
-                if preview.reduceMotion {
-                    TickerRowContent(item: outgoing, style: rowStyle)
-                        .opacity(1 - p)
-                    TickerRowContent(item: incoming, style: rowStyle)
-                        .opacity(p)
-                } else {
-                    TickerRowContent(item: outgoing, style: rowStyle)
-                        .offset(y: -p * rowStyle.slotHeight)
-                        .opacity(1 - p * 0.85)
-                    TickerRowContent(item: incoming, style: rowStyle)
-                        .offset(y: (1 - p) * rowStyle.slotHeight)
-                        .opacity(0.15 + p * 0.85)
-                }
-            } else {
-                TickerRowContent(item: activeItem, style: rowStyle)
-                    .id(activeItem.channel)
-                    .transition(reduceMotion ? .opacity : .push(from: .bottom))
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: rowStyle.slotHeight, maxHeight: rowStyle.slotHeight, alignment: .leading)
-        .clipped()
-        .animation(
-            reduceMotion ? .easeInOut(duration: 0.25) : .easeInOut(duration: 0.38),
-            value: activeItem.channel
+        .frame(width: layout.boxFrame.width, height: layout.boxFrame.height)
+        .background(Color.black.opacity(0.3))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.7), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
         )
     }
-
-    private var recessedShell: some View {
-        RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-            .fill(Color.black.opacity(0.26))
-            .overlay(
-                RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.black.opacity(0.65), Color.white.opacity(0.07)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-            )
-    }
 }
 
-private struct TickerRowContent: View {
-    let item: NowPlayingTickerItem
-    let style: TickerSlotStyle
+/// One lane: the channel's cue bar and a tinted row behind its show title.
+/// Tapping the row plays that channel.
+private struct LiveLaneRow: View {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
-    var body: some View {
-        HStack(alignment: .center, spacing: style == .mediumWithMixtape ? 5.5 : 7) {
-            Capsule()
-                .fill(item.channel.cueColor)
-                .frame(width: 2.5, height: style.indicatorHeight)
-                .accessibilityHidden(true)
-
-            Text(item.title)
-                .font(.system(size: style.titleFontSize, weight: .medium))
-                .foregroundStyle(item.isFallbackTitle ? style.fallbackColor : style.titleColor)
-                .lineLimit(style.lineLimit)
-                .lineSpacing(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if style.showsEndTime, let endTime = item.endTimeText {
-                Text(endTime)
-                    .font(.system(size: 8.5, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.muted)
-                    .fixedSize()
-            }
-        }
-    }
-}
-
-/// Two-step vertical indicator distinguishing NTS 1 (top, red) and NTS 2
-/// (bottom, bone) by position and button color without numeric badges.
-private struct TickerPageIndicator: View {
-    let activeChannel: LiveTickerChannel
-    var compact: Bool = false
-
-    var body: some View {
-        VStack(spacing: compact ? 2 : 3) {
-            ForEach(LiveTickerChannel.allCases, id: \.rawValue) { channel in
-                let selected = channel == activeChannel
-                Capsule()
-                    .fill(selected ? channel.cueColor : Theme.muted.opacity(0.28))
-                    .frame(
-                        width: 2.5,
-                        height: selected ? (compact ? 6.5 : 7.5) : (compact ? 3 : 3.5)
-                    )
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Readout deck (systemLarge)
-
-private struct ReadoutDeck: View {
-    let snapshot: TunerSnapshot
+    let item: LiveLaneItem
     let actions: TunerActions
-    let tickerChannel: LiveTickerChannel
-    let transitionPreview: TickerTransitionPreview?
-
-    private var station: Station? { snapshot.current }
+    let layout: ReadoutLayout
+    let marquee: MarqueePosition
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            nowPlayingHeader
-            Spacer(minLength: 0)
-            NowPlayingTickerSlot(
-                snapshot: snapshot,
-                actions: actions,
-                channel: tickerChannel,
-                style: .largeDeck,
-                transitionPreview: transitionPreview
-            )
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
+        let cue = item.lane.cueColor
+        let isLarge = layout.family == .systemLarge
+        let presentation = LiveMarquee.presentation(
+            title: item.title,
+            layout: layout,
+            position: marquee,
+            reduceMotion: marquee.reduceMotion ?? systemReduceMotion
+        )
 
-    @ViewBuilder
-    private var nowPlayingHeader: some View {
-        let block = VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                StatusLED(isOn: snapshot.isOn && station != nil, fault: snapshot.failed, size: 5)
-                if let station, !station.isLive {
-                    let lit = snapshot.mixtapeIsOn && !snapshot.failed
-                    StationIcon(station: station)
-                        .frame(width: 11.5, height: 11.5)
-                        .foregroundStyle(Color.white.opacity(lit ? 1 : Theme.Hardware.silkscreenIdle))
-                        .shadow(color: .white.opacity(lit ? 0.45 : 0), radius: 1.5)
+        ActionLink(actions: actions, destination: actions.play(item.station)) {
+            HStack(spacing: ReadoutLayout.cueSpacing) {
+                Capsule()
+                    .fill(cue)
+                    .frame(width: ReadoutLayout.cueWidth, height: max(0, layout.rowHeight - (isLarge ? 16 : 10)))
+                    .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    MarqueeTitle(item: item, layout: layout, presentation: presentation, step: marquee.step)
+                    if isLarge, let detail = item.detail {
+                        Text(detail)
+                            .font(.system(size: 9))
+                            .monospacedDigit()
+                            .foregroundStyle(item.isFault ? Theme.Hardware.ledFault : Theme.muted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
-                Text(station?.displayName ?? "NTS Radio")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                Text(stateLabel)
-                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(snapshot.failed ? Theme.Hardware.ledFault : Theme.muted)
+                .frame(width: layout.laneWidth, alignment: .leading)
             }
-            Text(detail)
-                .font(.system(size: 9.5))
-                .foregroundStyle(Theme.muted)
+            .padding(.horizontal, layout.rowInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                LinearGradient(
+                    colors: [cue.opacity(item.isActive ? 0.2 : 0.1), cue.opacity(0.015)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(item.station.displayName), \(item.title)")
+        .accessibilityValue(item.isActive ? "Playing" : "")
+    }
+}
+
+/// A lane's show title: still when it fits, otherwise a clipped track that
+/// slides right to left one timeline step at a time. On a loop's wrap step
+/// the track swaps identity and both copies slide by the same step distance,
+/// so the hand-off draws identical pixels and the loop reads as seamless.
+private struct MarqueeTitle: View {
+    let item: LiveLaneItem
+    let layout: ReadoutLayout
+    let presentation: LiveMarquee.Presentation
+    let step: Int
+
+    var body: some View {
+        let color = item.isFallbackTitle ? Theme.muted : Theme.ink
+        switch presentation {
+        case .stationary:
+            Text(item.title)
+                .font(layout.titleFont)
+                .foregroundStyle(color)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .monospacedDigit()
-        }
-
-        // A failed source retries from the readout; otherwise it's display only.
-        if snapshot.failed, let station {
-            ActionLink(actions: actions, destination: actions.play(station)) { block }
-        } else {
-            block
+        case let .scrolling(offset, loop, cycleLength):
+            HStack(spacing: 0) {
+                ForEach(0..<LiveMarquee.trackCopies, id: \.self) { _ in
+                    Text(item.title)
+                        .font(layout.titleFont)
+                        .foregroundStyle(color)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(width: cycleLength, alignment: .leading)
+                }
+            }
+            .fixedSize()
+            .offset(x: -offset)
+            .id(loop)
+            .transition(.asymmetric(
+                insertion: .offset(x: LiveMarquee.stepDistance),
+                removal: .offset(x: -LiveMarquee.stepDistance)
+            ))
+            .frame(width: layout.laneWidth, alignment: .leading)
+            .clipped()
+            .mask(edgeFade)
+            .animation(.linear(duration: LiveMarquee.stepInterval), value: step)
         }
     }
 
-    private var stateLabel: String {
-        if snapshot.failed { return "NO SIGNAL" }
-        if snapshot.isConnecting { return "CONNECTING" }
-        if snapshot.isPlaying { return station?.isLive == true ? "LIVE" : "PLAYING" }
-        return station == nil ? "STANDBY" : "PAUSED"
-    }
-
-    private var detail: String {
-        if snapshot.failed { return "Couldn’t connect — tap to try again." }
-        guard let station else { return "Pick a live channel or a mixtape on the dial." }
-        guard station.isLive else { return station.blurb }
-        let info = snapshot.info(for: station)
-        var parts: [String] = []
-        if let location = info.location?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
-            parts.append(location)
-        }
-        if let end = info.end {
-            parts.append("until \(end.formatted(date: .omitted, time: .shortened))")
-        }
-        if parts.isEmpty {
-            return snapshot.isOn ? "On air" : "Paused"
-        }
-        return parts.joined(separator: " · ")
+    private var edgeFade: some View {
+        let fade = min(0.2, 5 / max(1, layout.laneWidth))
+        return LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: fade),
+                .init(color: .black, location: 1 - fade),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
     }
 }
 

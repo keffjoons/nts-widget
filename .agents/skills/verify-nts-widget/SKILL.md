@@ -49,7 +49,7 @@ Run this read-only check first before testing or whenever a build behaves unexpe
 `doctor` verifies each prerequisite without modifying files or processes:
 
 1. Full Xcode `xcodebuild` and `xcrun swiftc` exist under `DEVELOPER_DIR`.
-2. `NTSWidgetHost.xcodeproj`, `scripts/render-v2.swift`, the seven shared preview sources, and 16 PNG files under `NTSWidgetExtension/MixtapeIcons/` exist, and `preview_layout` names a known widget layout (`hardware` or `ticker`).
+2. `NTSWidgetHost.xcodeproj`, `scripts/render-v2.swift`, the seven shared preview sources, and 16 PNG files under `NTSWidgetExtension/MixtapeIcons/` exist, and `preview_layout` names a known widget layout (`hardware` or `two-lane`).
 3. `NTSWidgetHost/NTSWidgetHostApp.swift` skips host services when `XCTestConfigurationFilePath` is set (`xctest_host_guard: ok`).
 4. `NTSWidgetHost/NTSWidgetHost.entitlements` and `NTSWidgetExtension/NTSWidgetExtension.entitlements` contain no profile-dependent keys (`application-identifier`, `team-identifier`, `keychain-access-groups`, `application-groups`), and the extension keeps `com.apple.security.app-sandbox`.
 5. `NTSWidgetHost/Info.plist` declares the `ntsradio` URL scheme.
@@ -82,7 +82,7 @@ Run a single test class or method with `--only` (repeatable):
 	--only NTSWidgetHostTests/RadioPlayerServiceTests
 ```
 
-`test` refuses to start unless `NTSWidgetHostApp.init()` begins with a live `if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { ... return }` guard ahead of any host service. `scripts/check_xctest_guard.py` strips Swift comments and string literals first, so a commented-out, nested, `#if`-wrapped, or late guard fails. The `return` itself must be unconditional: one inside a nested `if`, `guard`, loop, `switch`, `do`, closure, or `#if` region of the guard body fails. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
+`test` refuses to start unless `NTSWidgetHostApp.init()` begins with a live `if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { ... return }` guard ahead of any host service. `scripts/check_xctest_guard.py` strips Swift comments and string literals first, so a commented-out, nested, `#if`-wrapped, or late guard fails. The `return` itself must be unconditional: one inside a nested `if`, `guard`, loop, `switch`, `do`, closure, or `#if` region of the guard body fails. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, fails if any test was skipped, and prints the final `Executed N tests` summary.
 
 Build and run the renderer for the current checkout:
 
@@ -94,7 +94,7 @@ Build and run the renderer for the current checkout:
 
 See `features/README.md` for per-feature recipes covering layout, playback transitions, URL routing and state sync, and live metadata decoding.
 
-`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveTickerChannel` selects the `ticker` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` already holds PNGs, or when any expected PNG is missing, empty, the wrong size, or joined by an unexpected PNG. `scripts/render-preview.swift` is the older standalone renderer and is not used.
+`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveLane` selects the `two-lane` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. For `two-lane` it also passes `--motion-dir "$OUT_DIR/motion"` and validates the marquee frames and GIFs. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` or `motion/` already holds files, when any expected file is missing, empty, the wrong size, or joined by an unexpected file, when a marquee's progress `0` and `1` frames differ (the loop would not be seamless), when its `0` and `0.5` frames match (it would not move), or when a marquee GIF has fewer than 8 frames. `scripts/render-preview.swift` is the older standalone renderer and is not used.
 
 ## Evidence
 
@@ -107,7 +107,7 @@ A complete `run` produces these artifacts inside `$OUT_DIR`:
 - `test-results.xcresult` holds the Xcode result bundle for the test run.
 - `build-preview.log` records the renderer and compiler output.
 - `render-preview.log` records the PNG paths and pixel sizes printed by the renderer.
-- `previews/manifest.txt` names the layout, then lists every rendered PNG with verified byte size and `sips` pixel dimensions.
+- `previews/manifest.txt` names the layout, then lists every rendered PNG (and, for `two-lane`, every `motion/` frame and GIF) with verified byte size and `sips` pixel dimensions.
 - `alignment/align-*.png` holds copies of alignment probe PNGs emitted by `FirstLineCenterAlignmentTests`.
 
 The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces six PNGs:
@@ -119,15 +119,16 @@ The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces s
 - `previews/05-large-volume-low.png` (`676x708`) shows large playing Sheet Music. The fixture sets 20% volume, but this faceplate has no volume slider, so the PNG does not show volume.
 - `previews/06-medium-mixtape-paused.png` (`676x296`) shows medium with Island Time paused.
 
-The `ticker` layout (the simplified faceplate with the sliding live ticker) produces 18 PNGs. Medium files measure `676x296` and large files `676x708`:
+The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1 over NTS 2) produces 16 PNGs. Medium files measure `676x296` and large files `676x708`:
 
-- `01`–`04` show medium playing NTS 1 and Island Time, once per ticker channel (`*-ticker1.png`, `*-ticker2.png`).
-- `05`–`08` show the same four states on large.
-- `09-medium-mixtape-paused.png` and `16-large-mixtape-paused.png` show Island Time paused.
-- `10-medium-long-title.png`, `11-medium-missing-metadata.png`, `12-large-long-title.png`, and `13-large-missing-metadata.png` show truncation and missing live titles.
-- `14-medium-mixtape-long-name.png` and `15-large-mixtape-long-name.png` show the longest mixtape name.
-- `17-medium-mixtape-connecting.png` shows a mixtape connecting.
-- `18-large-idle.png` shows the idle widget.
+- `01`–`05` and `10`–`14` show medium and large with NTS 1 playing, NTS 2 playing, Island Time playing, Island Time paused, and idle. Both lanes show their live titles in every one, and no mixtape name appears.
+- `06-medium-short-titles.png` shows two titles that fit, so neither slides.
+- `07-medium-long-and-missing.png` and `15-large-long-and-missing.png` show an overflowing NTS 1 title at the start of its loop and a muted `Live radio` fallback on NTS 2.
+- `08-medium-reduce-motion.png` shows the overflowing title still and tail-truncated under Reduce Motion.
+- `09-medium-mixtape-connecting.png` shows a mixtape connecting.
+- `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
+
+It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). WidgetKit itself steps the marquee one timeline entry every 2 s with a 2 s linear animation, so these renders prove geometry and the seamless wrap, not real-device frame pacing.
 
 Proof standards:
 

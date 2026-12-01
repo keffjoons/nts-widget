@@ -55,7 +55,8 @@ Build a native macOS widget for live NTS radio with:
 - Snapshot provider returns idle immediately for gallery/add stability.
 - Timeline provider reads shared state only so the placed widget reflects playback.
 - Provider must stay side-effect-free: no network calls, no state writes, no audio work.
-- Visual state adapter (`TunerSnapshot`) maps shared state to the readout states `STANDBY` (idle), `CONNECTING`, `PLAYING` / `LIVE`, `PAUSED`, and `NO SIGNAL` (unavailable or error).
+- Visual state adapter (`TunerSnapshot`) maps shared state to LEDs, the dial, and the readout. The readout always shows two lanes, NTS 1 (red cue) over NTS 2 (bone cue), with `Live radio` when a title is missing; it never shows a mixtape name.
+- A lane title wider than `ReadoutLayout.laneWidth` (CoreText-measured) loops right to left. The provider asks `LiveMarqueeSchedule` for one entry per 2 s step across the 15-minute window when any lane overflows, else one entry; every entry carries the same state.
 - All faceplate geometry comes from `FaceplateLayout`; `FaceplateLayoutTests` keeps the 16 mixtape glyph targets pairwise disjoint and keeps the bottom-right AirPlay button inside `dialFrame` and clear of all mixtape targets.
 - Widget config includes:
 - `.containerBackgroundRemovable(false)`
