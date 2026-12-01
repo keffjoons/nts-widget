@@ -1,7 +1,7 @@
 // Desktop widget for NTS Radio (Shared/TunerChrome.swift). Playback lives in
 // the host app; controls are ntsradio:// links, see Shared/WidgetAction.swift.
-// Both live channels always show in the readout. When a title is wider than
-// its lane, the timeline carries a slice of wall-clock marquee steps.
+// Both live channels always show in the readout. When a title or detail is
+// wider than its lane, the timeline carries a slice of wall-clock marquee steps.
 import SwiftUI
 import WidgetKit
 import os

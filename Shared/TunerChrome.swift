@@ -6,7 +6,7 @@ import CoreText
 // Hardware-style NTS Radio faceplate widget: channel 1 & 2 concave buttons,
 // the 16-mixtape knurled jog-wheel, a bottom-right AirPlay output picker, and
 // a recessed readout with two permanent live rows (NTS 1 red above, NTS 2
-// bone below) whatever is playing. A title wider than its lane loops right
+// bone below) whatever is playing. Text wider than its lane loops right
 // to left, stepped by pre-computed WidgetKit timeline entries (no timers or
 // infinite animations). Every control is a `Link` to an ntsradio:// URL
 // handled by the host app — see Shared/WidgetAction.swift. Runtime glyphs
@@ -43,7 +43,7 @@ struct LiveLaneItem: Equatable, Sendable {
 
     let lane: LiveLane
     let title: String
-    /// Second line on the large readout, e.g. "London · until 13:00".
+    /// Second line of the readout, e.g. "London · until 13:00".
     let detail: String?
     let isActive: Bool
     let isFault: Bool
@@ -325,9 +325,6 @@ struct FaceplateLayout {
     static let cornerInset: CGFloat = 21
     /// Square tap target for the AirPlay route picker button.
     static let airplayButtonSide: CGFloat = 24
-    /// Height of the side-by-side NTS 1 / NTS 2 strip in the medium faceplate.
-    static let mediumButtonsHeight: CGFloat = 85
-
     let size: CGSize
     let family: WidgetFamily
 
@@ -357,13 +354,14 @@ struct FaceplateLayout {
     var plateWidth: CGFloat { size.width }
     var moduleHeight: CGFloat { (size.height - Self.seamWidth) / 2 }
     var mediumChannelWidth: CGFloat { (leftWidth - Self.seamWidth) / 2 }
-    var mediumReadoutHeight: CGFloat { max(0, size.height - Self.mediumButtonsHeight - Self.seamWidth) }
+    var mediumButtonsHeight: CGFloat { moduleHeight }
+    var mediumReadoutHeight: CGFloat { moduleHeight }
 
     var channelModule: ChannelModuleLayout {
         let compact = family == .systemMedium
         let cell = CGSize(
             width: compact ? mediumChannelWidth : leftWidth,
-            height: compact ? Self.mediumButtonsHeight : moduleHeight
+            height: moduleHeight
         )
         return ChannelModuleLayout(size: cell, compact: compact)
     }
@@ -371,7 +369,7 @@ struct FaceplateLayout {
     /// Medium only: the left-column plate under the channel buttons that
     /// holds the readout box (`ReadoutLayout`).
     var mediumReadoutFrame: CGRect {
-        CGRect(x: 0, y: Self.mediumButtonsHeight + Self.seamWidth, width: leftWidth, height: mediumReadoutHeight)
+        CGRect(x: 0, y: mediumButtonsHeight + Self.seamWidth, width: leftWidth, height: mediumReadoutHeight)
     }
 
     var dialFrame: CGRect {
@@ -474,7 +472,7 @@ struct ChannelModuleLayout {
 // MARK: - Readout geometry & marquee
 
 /// The recessed readout box and its two lanes, shared by the views, the
-/// timeline provider (to decide whether any title has to slide), and tests.
+/// timeline provider (to decide whether any text has to slide), and tests.
 struct ReadoutLayout: Equatable {
     static let cueSpacing: CGFloat = 6.5
     static let dividerHeight: CGFloat = 0.5
@@ -500,28 +498,32 @@ struct ReadoutLayout: Equatable {
         }
     }
 
-    var rowInset: CGFloat { 12 }
+    var rowInset: CGFloat { family == .systemLarge ? 12 : 10 }
     var cueDiameter: CGFloat { family == .systemLarge ? 6.5 : 5.5 }
     var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
     var titleFontSize: CGFloat { family == .systemLarge ? 11 : 9.5 }
-    var detailFontSize: CGFloat { 9 }
+    var detailFontSize: CGFloat { family == .systemLarge ? 9 : 8 }
     var titleFont: Font { TunerFont.font(size: titleFontSize) }
     var detailFont: Font { TunerFont.font(size: detailFontSize) }
 
-    /// Visible width a title gets before it has to slide.
+    /// Visible width a line gets before it has to slide.
     var laneWidth: CGFloat {
         max(0, boxFrame.width - 2 * rowInset - cueDiameter - Self.cueSpacing)
     }
 
-    /// CoreText advance width of `title` in the lane font, rounded up to a
+    /// CoreText advance width of the line in the lane font, rounded up to a
     /// whole point so marquee loops land on identical pixel positions.
-    func titleWidth(_ title: String) -> CGFloat {
-        let font = TunerFont.nsFont(size: titleFontSize)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
+    func textWidth(_ text: String, fontSize: CGFloat) -> CGFloat {
+        let font = TunerFont.nsFont(size: fontSize)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         return ceil(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
     }
 
-    func overflows(_ title: String) -> Bool { titleWidth(title) > laneWidth }
+    func titleWidth(_ title: String) -> CGFloat { textWidth(title, fontSize: titleFontSize) }
+
+    func overflows(_ text: String, fontSize: CGFloat) -> Bool { textWidth(text, fontSize: fontSize) > laneWidth }
+
+    func overflows(_ title: String) -> Bool { overflows(title, fontSize: titleFontSize) }
 }
 
 /// Timeline entries advance `step` within a wall-clock epoch. Offscreen renders can
@@ -533,8 +535,8 @@ struct MarqueePosition: Equatable, Sendable {
     var reduceMotion: Bool? = nil
 }
 
-/// Right-to-left marquee for a title wider than its lane. The track repeats
-/// the title and separator in equal-width slots for a seamless wrap.
+/// Right-to-left marquee for text wider than its lane. The track repeats
+/// the text and separator in equal-width slots for a seamless wrap.
 enum LiveMarquee {
     static let separator = " \u{2022} "
     /// Seconds between timeline entries and the per-step linear animation
@@ -550,15 +552,16 @@ enum LiveMarquee {
     }
 
     static func presentation(
-        title: String,
+        text: String,
+        fontSize: CGFloat,
         layout: ReadoutLayout,
         position: MarqueePosition,
         reduceMotion: Bool
     ) -> Presentation {
-        guard !reduceMotion, layout.overflows(title) else { return .stationary(text: title) }
+        guard !reduceMotion, layout.overflows(text, fontSize: fontSize) else { return .stationary(text: text) }
 
-        let text = title + separator
-        let cycle = layout.titleWidth(text)
+        let track = text + separator
+        let cycle = layout.textWidth(track, fontSize: fontSize)
         let maxStep = LiveMarqueeSchedule.maxScrollingSteps
         let loops = max(1, Int((CGFloat(maxStep) * stepDistance / cycle).rounded()))
         let startCopy: Int
@@ -573,7 +576,7 @@ enum LiveMarquee {
         }
         let passedCopies = Int(travel / cycle)
         return .scrolling(
-            text: text,
+            text: track,
             offset: travel - CGFloat(passedCopies) * cycle,
             firstVisibleCopy: startCopy + passedCopies,
             cycleLength: cycle
@@ -597,7 +600,11 @@ struct LiveMarqueeSchedule {
     static func needsMotion(state: SharedPlayerState, widgetSize: CGSize, family: WidgetFamily) -> Bool {
         let snapshot = TunerSnapshot.from(state)
         let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
-        return LiveLane.allCases.contains { layout.overflows(snapshot.laneItem(for: $0).title) }
+        return LiveLane.allCases.contains { lane in
+            let item = snapshot.laneItem(for: lane)
+            return layout.overflows(item.title)
+                || (item.detail.map { layout.overflows($0, fontSize: layout.detailFontSize) } ?? false)
+        }
     }
 
     init(startingAt start: Date, needsMotion: Bool, interactive: Bool = false) {
@@ -704,7 +711,7 @@ private struct HardwareFaceplate: View {
                             layout: channel
                         )
                     }
-                    .frame(height: FaceplateLayout.mediumButtonsHeight)
+                    .frame(height: layout.mediumButtonsHeight)
 
                     Seam(axis: .horizontal)
 
@@ -978,8 +985,6 @@ private struct MixtapeKey: View {
     }
 }
 
-/// The big knurled jog-wheel sitting in its recessed well, with the ▲ pointer
-/// on the dialed mixtape and the brushed-silver play/pause cap in the middle.
 enum DialMotion {
     static func duration(forSteps steps: Int) -> TimeInterval {
         0.29 + 0.075 * Double(min(7, max(1, steps) - 1))
@@ -996,6 +1001,8 @@ enum DialMotion {
     }
 }
 
+/// The big knurled jog-wheel sitting in its recessed well, with the ▲ pointer
+/// on the dialed mixtape and the brushed-silver play/pause cap in the middle.
 private struct JogWheel: View {
     let snapshot: TunerSnapshot
     let actions: TunerActions
@@ -1185,7 +1192,7 @@ private struct LiveReadout: View {
     }
 }
 
-/// One lane with a circular channel cue beside its show title.
+/// One lane with a circular channel cue beside its show title and detail.
 /// Tapping the row plays that channel.
 private struct LiveLaneRow: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -1198,12 +1205,7 @@ private struct LiveLaneRow: View {
     var body: some View {
         let cue = item.lane.cueColor
         let isLarge = layout.family == .systemLarge
-        let presentation = LiveMarquee.presentation(
-            title: item.title,
-            layout: layout,
-            position: marquee,
-            reduceMotion: marquee.reduceMotion ?? systemReduceMotion
-        )
+        let reduceMotion = marquee.reduceMotion ?? systemReduceMotion
 
         ActionLink(actions: actions, destination: actions.play(item.station)) {
             HStack(spacing: ReadoutLayout.cueSpacing) {
@@ -1212,14 +1214,26 @@ private struct LiveLaneRow: View {
                     .frame(width: layout.cueDiameter, height: layout.cueDiameter)
                     .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
 
-                VStack(alignment: .leading, spacing: 2.5) {
-                    MarqueeTitle(item: item, layout: layout, presentation: presentation, position: marquee)
-                    if isLarge, let detail = item.detail {
-                        Text(detail)
-                            .font(layout.detailFont)
-                            .foregroundStyle(item.isFault ? Theme.Hardware.ledFault : Theme.muted)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                VStack(alignment: .leading, spacing: isLarge ? 2.5 : 1.5) {
+                    MarqueeText(
+                        text: item.title,
+                        fontSize: layout.titleFontSize,
+                        font: layout.titleFont,
+                        color: item.isFallbackTitle ? Theme.muted : Theme.ink,
+                        layout: layout,
+                        position: marquee,
+                        reduceMotion: reduceMotion
+                    )
+                    if let detail = item.detail {
+                        MarqueeText(
+                            text: detail,
+                            fontSize: layout.detailFontSize,
+                            font: layout.detailFont,
+                            color: item.isFault ? Theme.Hardware.ledFault : Theme.muted,
+                            layout: layout,
+                            position: marquee,
+                            reduceMotion: reduceMotion
+                        )
                     }
                 }
                 .frame(width: layout.laneWidth, alignment: .leading)
@@ -1228,25 +1242,30 @@ private struct LiveLaneRow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("\(item.station.displayName), \(item.title)")
+        .accessibilityLabel([item.station.displayName, item.title, item.detail].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue(item.isActive ? "Playing" : "")
     }
 }
 
-/// A lane's show title: still when it fits, otherwise a clipped track that
+/// A readout line: still when it fits, otherwise a clipped track that
 /// slides right to left one timeline step at a time.
-private struct MarqueeTitle: View {
-    let item: LiveLaneItem
+private struct MarqueeText: View {
+    let text: String
+    let fontSize: CGFloat
+    let font: Font
+    let color: Color
     let layout: ReadoutLayout
-    let presentation: LiveMarquee.Presentation
     let position: MarqueePosition
+    let reduceMotion: Bool
 
     var body: some View {
-        let color = item.isFallbackTitle ? Theme.muted : Theme.ink
+        let presentation = LiveMarquee.presentation(
+            text: text, fontSize: fontSize, layout: layout, position: position, reduceMotion: reduceMotion
+        )
         switch presentation {
         case let .stationary(text):
             Text(text)
-                .font(layout.titleFont)
+                .font(font)
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -1255,13 +1274,15 @@ private struct MarqueeTitle: View {
             // copy at each edge so only fully clipped copies enter or leave.
             ZStack(alignment: .leading) {
                 ForEach((firstVisibleCopy - 1)...(firstVisibleCopy + 2), id: \.self) { copy in
+                    let xOffset = CGFloat(copy - firstVisibleCopy) * cycleLength - offset
                     Text(text)
-                        .font(layout.titleFont)
+                        .font(font)
                         .foregroundStyle(color)
                         .lineLimit(1)
                         .fixedSize()
                         .frame(width: cycleLength, alignment: .leading)
-                        .offset(x: CGFloat(copy - firstVisibleCopy) * cycleLength - offset)
+                        .offset(x: xOffset)
+                        .animation(position.progress == nil ? .linear(duration: LiveMarquee.stepInterval) : nil, value: xOffset)
                         .transition(.identity)
                 }
             }
@@ -1269,7 +1290,6 @@ private struct MarqueeTitle: View {
             .frame(width: layout.laneWidth, alignment: .leading)
             .clipped()
             .mask(edgeFade)
-            .animation(position.progress == nil ? .linear(duration: LiveMarquee.stepInterval) : nil, value: position)
         }
     }
 

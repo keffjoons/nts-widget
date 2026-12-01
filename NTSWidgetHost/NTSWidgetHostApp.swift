@@ -159,16 +159,14 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
 }
 
 #if canImport(AVKit)
-/// Presents macOS's native per-player AirPlay route picker popover anchored at
-/// the cursor when the user taps the widget's AirPlay icon. Binding the
-/// `AVRoutePickerView` directly to the host's `AVPlayer` routes only NTS Radio
-/// audio to the selected AirPlay speaker without switching system-wide macOS audio.
 /// Borderless `NSPanel` subclass that can become key so `AVRoutePickerView`'s
 /// native AirPlay popover stays open and accepts clicks.
 private final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// Presents macOS's native AirPlay route picker at the cursor, routing the
+/// host's `AVPlayer` independently of the system audio output.
 @MainActor
 final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
     static let shared = AirPlayRoutePickerPresenter()
@@ -185,9 +183,9 @@ final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
         isPresentingRoutes = false
 
         let panel = ensurePanel(for: player)
-        position(panel, near: NSEvent.mouseLocation)
+        let cursor = NSEvent.mouseLocation
+        panel.setFrameOrigin(NSPoint(x: cursor.x - panel.frame.width / 2, y: cursor.y - panel.frame.height / 2))
 
-        panel.alphaValue = 1
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
 
@@ -201,13 +199,15 @@ final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: trigger)
     }
 
-    private func ensurePanel(for player: AVPlayer) -> NSPanel {
+    /// Prepares the anchor without ordering it onscreen or opening the picker.
+    func ensurePanel(for player: AVPlayer) -> NSPanel {
         if let panel, let pickerView {
             pickerView.player = player
             return panel
         }
 
-        let size = NSSize(width: 40, height: 40)
+        let side = FaceplateLayout.airplayButtonSide
+        let size = NSSize(width: side, height: side)
         let panel = KeyablePanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless],
@@ -218,26 +218,24 @@ final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
+        panel.alphaValue = 1
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.delegate = self
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(calibratedWhite: 0.12, alpha: 0.96).cgColor
-        container.layer?.cornerRadius = 10
-        container.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
-        container.layer?.borderWidth = 0.75
 
-        let picker = AVRoutePickerView(frame: NSRect(x: 6, y: 6, width: 28, height: 28))
+        let picker = AVRoutePickerView(frame: NSRect(origin: .zero, size: size))
         picker.player = player
         picker.delegate = self
         picker.isRoutePickerButtonBordered = false
-        picker.setRoutePickerButtonColor(.white, for: .normal)
-        picker.setRoutePickerButtonColor(.white, for: .normalHighlighted)
-        picker.setRoutePickerButtonColor(.systemBlue, for: .active)
-        picker.setRoutePickerButtonColor(.systemBlue, for: .activeHighlighted)
+        picker.setRoutePickerButtonColor(.clear, for: .normal)
+        picker.setRoutePickerButtonColor(.clear, for: .normalHighlighted)
+        picker.setRoutePickerButtonColor(.clear, for: .active)
+        picker.setRoutePickerButtonColor(.clear, for: .activeHighlighted)
+        // Keep the button clickable and leave the window alpha at 1 for the native popover.
+        picker.alphaValue = 0.001
 
         container.addSubview(picker)
         panel.contentView = container
@@ -245,15 +243,6 @@ final class AirPlayRoutePickerPresenter: NSObject, NSWindowDelegate {
         self.panel = panel
         self.pickerView = picker
         return panel
-    }
-
-    private func position(_ panel: NSPanel, near point: NSPoint) {
-        let size = panel.frame.size
-        let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
-        let bounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = min(max(point.x - size.width / 2, bounds.minX + 8), bounds.maxX - size.width - 8)
-        let y = min(max(point.y - size.height / 2, bounds.minY + 8), bounds.maxY - size.height - 8)
-        panel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
     }
 
     private func triggerPickerButton() {

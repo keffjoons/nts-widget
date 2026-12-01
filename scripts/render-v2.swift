@@ -122,7 +122,7 @@ struct PreviewRenderer {
             .clipShape(RoundedRectangle(cornerRadius: FaceplateLayout.widgetCornerRadius, style: .continuous))
         }
 
-        // Both live lanes in every state; overflowing titles pinned at the
+        // Both live lanes in every state; overflowing text pinned at the
         // start of their loop (progress 0).
         write(card(.systemMedium, nts1Playing), "\(outDir)/01-medium-nts1-playing.png")
         write(card(.systemMedium, nts2Playing), "\(outDir)/02-medium-nts2-playing.png")
@@ -162,9 +162,10 @@ struct PreviewRenderer {
         print("connecting marquee: three advancing frames across an epoch boundary")
 
         for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
-            // Keep the separator visible in the midpoint proof for both sizes.
-            let title = family == .systemMedium ? channel("GOD'S WAITING ROOM W/ DAVID", "Belfast") : longNTS1
-            let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: title, ch2: nts2)
+            // Keep the separator visible at midpoint, including in the medium detail line.
+            let firstChannel = family == .systemMedium
+                ? channel("GOD'S WAITING ROOM W/ DAVID", "Los Angeles") : longNTS1
+            let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: firstChannel, ch2: nts2)
             let first = renderCGImage(card(family, marqueeState, MarqueePosition(burstID: 1)))
             let last = renderCGImage(card(
                 family,
