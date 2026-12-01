@@ -274,10 +274,13 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
         XCTAssertEqual(mediumReadout.cueDiameter, 5.5)
         XCTAssertEqual(largeReadout.cueDiameter, 6.5)
-        XCTAssertEqual(mediumReadout.rowInset, 10)
-        XCTAssertEqual(mediumReadout.laneWidth, 105)
+        XCTAssertEqual(mediumReadout.rowInset, 9)
+        XCTAssertEqual(mediumReadout.laneWidth, 107)
+        XCTAssertEqual(largeReadout.rowInset, 12)
         XCTAssertGreaterThan(largeReadout.laneWidth, 260)
-        XCTAssertEqual(mediumReadout.detailFontSize, 8)
+        XCTAssertEqual(mediumReadout.titleFontSize, 8)
+        XCTAssertEqual(mediumReadout.detailFontSize, 7)
+        XCTAssertEqual(largeReadout.titleFontSize, 11)
         XCTAssertEqual(largeReadout.detailFontSize, 9)
         XCTAssertEqual(
             2 * mediumReadout.rowHeight + ReadoutLayout.dividerHeight,
@@ -366,10 +369,9 @@ final class AirPlayRoutePickerPresenterTests: XCTestCase {
     }
 }
 
-/// The readout's two permanent lanes and their right-to-left marquee.
+/// The readout's two permanent lanes.
 final class LiveReadoutTests: XCTestCase {
     private let mediumSize = CGSize(width: 344, height: 164)
-    private let largeSize = CGSize(width: 344, height: 344)
     private let longTitle = "GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE"
 
     private func state(
@@ -423,24 +425,18 @@ final class LiveReadoutTests: XCTestCase {
         }
     }
 
-    func testMissingOrBlankTitleFallsBackToMutedLiveRadio() {
+    func testMissingOrBlankTitleFallsBackToLiveRadio() {
         let snapshot = TunerSnapshot.from(state(.islandTime, playing: true, status: "Playing Island Time", nts1: "   ", nts2: nil))
         for lane in LiveLane.allCases {
             let item = snapshot.laneItem(for: lane)
             XCTAssertEqual(item.title, LiveLaneItem.fallbackTitle)
-            XCTAssertTrue(item.isFallbackTitle)
         }
         let withLocation = snapshot.laneItem(for: .nts1)
         XCTAssertEqual(withLocation.detail, "London")
-        XCTAssertEqual(withLocation.mediumDetailSuffix, " · London")
-        XCTAssertEqual(withLocation.mediumLine, "Live radio · London")
         let withoutDetail = snapshot.laneItem(for: .nts2)
         XCTAssertNil(withoutDetail.detail)
-        XCTAssertNil(withoutDetail.mediumDetailSuffix)
-        XCTAssertEqual(withoutDetail.mediumLine, "Live radio")
         let titled = TunerSnapshot.from(state(.nts1, playing: true, status: "Playing NTS 1", nts1: "  Show  "))
         XCTAssertEqual(titled.laneItem(for: .nts1).title, "Show")
-        XCTAssertFalse(titled.laneItem(for: .nts1).isFallbackTitle)
     }
 
     func testReadoutNeverShowsAMixtapeName() {
@@ -466,8 +462,6 @@ final class LiveReadoutTests: XCTestCase {
         XCTAssertFalse(snapshot.laneItem(for: .nts2).isFault)
         XCTAssertEqual(snapshot.laneItem(for: .nts1).title, "Soup To Nuts", "a fault keeps the show title")
         XCTAssertEqual(snapshot.laneItem(for: .nts1).detail, "No signal — tap to retry")
-        XCTAssertEqual(snapshot.laneItem(for: .nts1).mediumDetailSuffix, " · No signal — tap to retry")
-        XCTAssertEqual(snapshot.laneItem(for: .nts1).mediumLine, "Soup To Nuts · No signal — tap to retry")
     }
 
     func testBundledPixelFontCoversReadoutSamples() throws {
@@ -485,7 +479,7 @@ final class LiveReadoutTests: XCTestCase {
 
         for sample in [
             "Soup To Nuts w/ babyschön", "Bibio & Dorian Concept", "London · until 13:00",
-            "Los Angeles · until 13:00 • ", "No signal — tap to retry", longTitle,
+            "Los Angeles · until 13:00", "No signal — tap to retry", longTitle,
         ] {
             let characters = Array(sample.utf16)
             var glyphs = [CGGlyph](repeating: 0, count: characters.count)
@@ -494,271 +488,49 @@ final class LiveReadoutTests: XCTestCase {
         }
     }
 
-    func testTitleWidthIsDeterministicAndDrivesOverflow() {
-        let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
-        for layout in [medium, large] {
-            let font = TunerFont.nsFont(size: layout.titleFontSize)
-            for title in ["Zakia", "Soup To Nuts w/ babyschön", longTitle] {
-                let line = CTLineCreateWithAttributedString(NSAttributedString(string: title, attributes: [.font: font]))
-                XCTAssertEqual(layout.titleWidth(title), ceil(CTLineGetTypographicBounds(line, nil, nil, nil)))
-            }
-        }
-        XCTAssertGreaterThan(medium.titleWidth("Soup To Nuts w/ babyschön"), medium.titleWidth("Zakia"))
-        XCTAssertEqual(medium.titleWidth("Zakia"), medium.titleWidth("Zakia").rounded(.up))
-        XCTAssertGreaterThan(large.titleWidth("Zakia"), medium.titleWidth("Zakia"), "large uses a bigger font")
-
-        XCTAssertFalse(medium.overflows("Zakia"))
-        XCTAssertFalse(medium.overflows("Lower Leisure"))
-        XCTAssertFalse(medium.overflows(LiveLaneItem.fallbackTitle))
-        XCTAssertTrue(medium.overflows("Soup To Nuts w/ babyschön"))
-        XCTAssertTrue(medium.overflows(longTitle))
-        XCTAssertFalse(large.overflows("Soup To Nuts w/ babyschön"))
-        XCTAssertFalse(large.overflows("Bibio & Dorian Concept"))
-        XCTAssertTrue(large.overflows(longTitle))
-    }
-
-    func testShortTitleStaysStationaryAtEveryStep() {
-        let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        for title in ["Lower Leisure", "Zakia · London", "Live radio"] {
-            for step in [0, 1, 7, 1_000_000] {
-                XCTAssertEqual(
-                    LiveMarquee.presentation(
-                        text: title, fontSize: medium.titleFontSize, layout: medium,
-                        position: MarqueePosition(step: step), reduceMotion: false
-                    ),
-                    .stationary(text: title)
-                )
-            }
-        }
-    }
-
-    func testMarqueeProgressScrubCoversExactlyOneLoopWithBulletSeparator() {
-        let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
-        let loop = longTitle + " • "
-        let cycle = large.titleWidth(loop)
-        func travel(_ progress: Double) -> CGFloat? {
-            let presentation = LiveMarquee.presentation(
-                text: longTitle, fontSize: large.titleFontSize, layout: large,
-                position: MarqueePosition(progress: progress), reduceMotion: false
-            )
-            guard case let .scrolling(text, offset, firstVisibleCopy, cycleLength) = presentation else { return nil }
-            XCTAssertEqual(text, loop)
-            XCTAssertEqual(cycleLength, cycle)
-            return CGFloat(firstVisibleCopy) * cycleLength + offset
-        }
-        XCTAssertEqual(travel(0), 0)
-        XCTAssertEqual(travel(0.5), cycle / 2)
-        XCTAssertEqual(travel(1), cycle)
-        XCTAssertEqual(travel(4), cycle, "progress clamps to one loop")
-    }
-
-    func testReduceMotionKeepsATruncatedTitleStill() {
-        for (size, family) in [(mediumSize, WidgetFamily.systemMedium), (largeSize, .systemLarge)] {
-            let layout = ReadoutLayout(widgetSize: size, family: family)
-            for position in [MarqueePosition(step: 0), MarqueePosition(step: 12), MarqueePosition(progress: 0.5)] {
-                XCTAssertEqual(
-                    LiveMarquee.presentation(
-                        text: longTitle, fontSize: layout.titleFontSize, layout: layout,
-                        position: position, reduceMotion: true
-                    ),
-                    .stationary(text: longTitle)
-                )
-            }
-        }
-    }
-
-    func testLargeKeepsTheTitleAndDetailOnSeparateLines() {
-        let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
-        let london = "London · until 13:00"
-        let longDetail = String(repeating: "Los Angeles · ", count: 5) + "until 13:00"
-        let midpoint = MarqueePosition(progress: 0.5)
-
-        func detailPresentation(_ text: String, reduceMotion: Bool = false) -> LiveMarquee.Presentation {
-            LiveMarquee.presentation(
-                text: text, fontSize: large.detailFontSize, layout: large,
-                position: midpoint, reduceMotion: reduceMotion
-            )
-        }
-
-        XCTAssertEqual(large.titleFontSize, 11)
-        XCTAssertEqual(large.detailFontSize, 9)
-        XCTAssertEqual(detailPresentation(london), .stationary(text: london))
-        let track = longDetail + " • "
-        let cycle = large.textWidth(track, fontSize: large.detailFontSize)
-        XCTAssertEqual(detailPresentation(longDetail), .scrolling(text: track, offset: cycle / 2, firstVisibleCopy: 0, cycleLength: cycle))
-        XCTAssertEqual(detailPresentation(longDetail, reduceMotion: true), .stationary(text: longDetail))
-        XCTAssertEqual(
-            LiveMarquee.presentation(
-                text: "Zakia", fontSize: large.titleFontSize, layout: large,
-                position: midpoint, reduceMotion: false
-            ),
-            .stationary(text: "Zakia")
-        )
-    }
-
-    func testMediumCombinedLineScrollsEvenWhenTheTitleAndDetailFitSeparately() throws {
+    func testMediumFitsARepresentativeDetailAndTwoLinesOfText() {
         let layout = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        var playback = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Lower Leisure", nts2: "Zakia")
-        playback.nts1Location = "London"
-        let item = TunerSnapshot.from(playback).laneItem(for: .nts1)
-        XCTAssertEqual(item.mediumDetailSuffix, " · London")
-        XCTAssertEqual(item.mediumLine, "Lower Leisure · London")
-        XCTAssertEqual(layout.titleFontSize, 9.5)
-        XCTAssertFalse(layout.overflows(item.title))
-        XCTAssertFalse(layout.overflows(try XCTUnwrap(item.detail)))
-        XCTAssertTrue(layout.overflows(item.mediumLine))
+        let titleFont = TunerFont.nsFont(size: layout.titleFontSize)
+        let detailFont = TunerFont.nsFont(size: layout.detailFontSize)
 
-        let track = item.mediumLine + " • "
-        let cycle = layout.textWidth(track, fontSize: layout.titleFontSize)
-        let midpoint = MarqueePosition(progress: 0.5)
-        XCTAssertEqual(
-            LiveMarquee.presentation(
-                text: item.mediumLine, fontSize: layout.titleFontSize, layout: layout,
-                position: midpoint, reduceMotion: false
-            ),
-            .scrolling(text: track, offset: cycle / 2, firstVisibleCopy: 0, cycleLength: cycle)
-        )
-        XCTAssertEqual(
-            LiveMarquee.presentation(
-                text: item.mediumLine, fontSize: layout.titleFontSize, layout: layout,
-                position: midpoint, reduceMotion: true
-            ),
-            .stationary(text: item.mediumLine)
-        )
-        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium))
-        XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: largeSize, family: .systemLarge))
-
-        playback.nts2Location = playback.nts1Location
-        playback.nts1Location = nil
-        XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium))
-        playback.nts2NowTitle = "Test Pressing"
-        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium))
-
-        playback.nts2Location = String(repeating: "Los Angeles ", count: 8)
-        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: largeSize, family: .systemLarge))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(
+            string: "London · until 20:00",
+            attributes: [.font: detailFont]
+        ))
+        XCTAssertLessThanOrEqual(CTLineGetTypographicBounds(line, nil, nil, nil), layout.laneWidth)
+        let titleHeight = titleFont.ascender - titleFont.descender + titleFont.leading
+        let detailHeight = detailFont.ascender - detailFont.descender + detailFont.leading
+        XCTAssertLessThanOrEqual(titleHeight + 2 + detailHeight, layout.rowHeight)
+        XCTAssertLessThanOrEqual(2 * titleHeight, layout.rowHeight)
     }
 
-    func testScheduleHasOneEntryWhenEveryLineFits() {
-        let start = Date(timeIntervalSinceReferenceDate: 800_000_001)
-        let fits = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Zakia", nts2: nil)
-        XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: fits, widgetSize: mediumSize, family: .systemMedium))
-        let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: false)
-        XCTAssertEqual(schedule.steps.count, 1)
-        XCTAssertEqual(schedule.steps.first?.date, start)
-        XCTAssertEqual(schedule.steps.first?.position.step, 0)
-        XCTAssertEqual(schedule.nextRefresh, start.addingTimeInterval(15 * 60))
-    }
-
-    func testConnectingGetsThreeGridEntriesAndPauseKeepsScrolling() {
-        let start = Date(timeIntervalSinceReferenceDate: 800_000_031.5)
-        var playback = state(.nts1, playing: true, status: "Connecting NTS 1", nts1: longTitle, nts2: longTitle)
-        func schedule() -> LiveMarqueeSchedule {
-            let needsMotion = LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium)
-            return LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion, interactive: playback.isConnecting)
-        }
-
-        let connecting = schedule()
-        XCTAssertEqual(connecting.steps.map(\.date.timeIntervalSinceReferenceDate), [800_000_030, 800_000_032, 800_000_034])
-        XCTAssertEqual(connecting.steps.map(\.position.step), [15, 0, 1])
-        XCTAssertEqual(connecting.steps.map(\.position.burstID), [25_000_000, 25_000_001, 25_000_001])
-        XCTAssertEqual(connecting.nextRefresh, connecting.steps.last?.date)
-
-        playback.statusText = "Playing NTS 1"
-        let playing = schedule()
-        XCTAssertEqual(playing.steps.count, 31)
-        XCTAssertEqual(Array(playing.steps.prefix(3)), connecting.steps)
-        playback.isPlaying = false
-        playback.statusText = "Paused"
-        playback.deferMarquee = true
-        XCTAssertEqual(schedule().steps, playing.steps)
-    }
-
-    func testWallClockRolloverKeepsVisibleCopiesMovingForward() throws {
-        let epochStart = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        let start = epochStart.addingTimeInterval(30.75)
-        let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: true)
-        let reloaded = LiveMarqueeSchedule(startingAt: start.addingTimeInterval(0.5), needsMotion: true)
-        XCTAssertEqual(reloaded.steps, schedule.steps)
-        XCTAssertEqual(schedule.steps.first?.position, MarqueePosition(step: 15, burstID: 25_000_000))
-        XCTAssertEqual(schedule.steps[1].position, MarqueePosition(step: 0, burstID: 25_000_001))
-        XCTAssertEqual(schedule.steps.count, 31)
-        let firstDate = try XCTUnwrap(schedule.steps.first?.date)
-        let lastDate = try XCTUnwrap(schedule.steps.last?.date)
-        XCTAssertEqual(lastDate.timeIntervalSince(firstDate), 60)
-        XCTAssertEqual(lastDate, epochStart.addingTimeInterval(90))
-        XCTAssertEqual(schedule.steps[17].position, MarqueePosition(step: 0, burstID: 25_000_002))
-        XCTAssertEqual(schedule.nextRefresh, schedule.steps.last?.date)
-        for (index, entry) in schedule.steps.enumerated() {
-            XCTAssertEqual(entry.date, epochStart.addingTimeInterval(30 + Double(index) * 2))
-            XCTAssertEqual(entry.position.burstID * 16 + entry.position.step, 400_000_015 + index)
-        }
-
-        for (size, family) in [(mediumSize, WidgetFamily.systemMedium), (largeSize, .systemLarge)] {
-            let track = state(.islandTime, playing: false, status: "Paused", nts1: "Zakia", nts2: longTitle)
-            XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: track, widgetSize: size, family: family))
-            let layout = ReadoutLayout(widgetSize: size, family: family)
-            let titles = family == .systemMedium ? [longTitle, "Soup To Nuts · London"] : [longTitle]
-            for title in titles {
-                func presentation(_ position: MarqueePosition) -> LiveMarquee.Presentation {
-                    LiveMarquee.presentation(
-                        text: title, fontSize: layout.titleFontSize, layout: layout,
-                        position: position, reduceMotion: false
-                    )
-                }
-                let end = MarqueePosition(step: 16, burstID: 25_000_000)
-                XCTAssertEqual(presentation(end), presentation(schedule.steps[1].position))
-                let nextEnd = MarqueePosition(step: 16, burstID: 25_000_001)
-                XCTAssertEqual(presentation(nextEnd), presentation(schedule.steps[17].position))
-
-                var previous: (copy: Int, offset: CGFloat)?
-                for entry in schedule.steps {
-                    guard case let .scrolling(_, offset, copy, cycle) = presentation(entry.position) else {
-                        return XCTFail("expected \(title) to scroll")
-                    }
-                    if let previous {
-                        XCTAssertGreaterThanOrEqual(copy, previous.copy)
-                        let advance = CGFloat(copy - previous.copy) * cycle + offset - previous.offset
-                        XCTAssertGreaterThan(advance, 0)
-                        XCTAssertLessThan(advance, cycle)
-                    }
-                    previous = (copy, offset)
-                }
-            }
-        }
-    }
-
-    /// Timeline steps only change the marquee position: every entry carries
-    /// the unchanged state, both lanes keep linking to their own channel, and
-    /// building the schedule never reaches the playback controller.
     @MainActor
-    func testTimelineStepsNeverSwitchPlayback() {
+    func testSingleEntryTimelinePreservesStateAndChannelActions() throws {
         let spy = MockPlaybackController()
         let original = PlaybackControllerLocator.controller
         PlaybackControllerLocator.controller = spy
         defer { PlaybackControllerLocator.controller = original }
 
-        let playing = state(.islandTime, playing: true, status: "Playing Island Time", nts1: longTitle, nts2: longTitle)
-        let before = playing
-        let needsMotion = LiveMarqueeSchedule.needsMotion(state: playing, widgetSize: mediumSize, family: .systemMedium)
-        let steps = LiveMarqueeSchedule(startingAt: .now, needsMotion: needsMotion).steps
-        XCTAssertGreaterThan(steps.count, 1)
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_031.5)
+        for (name, fixture) in everyState {
+            var playback = fixture
+            playback.nts1NowTitle = longTitle
+            playback.nts2NowTitle = longTitle
 
-        let snapshot = TunerSnapshot.from(playing)
-        let layout = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        for step in steps {
+            let timeline = NTSWidgetEntry.timeline(state: playback, now: now)
+            XCTAssertEqual(timeline.entries.count, 1, name)
+            let entry = try XCTUnwrap(timeline.entries.first)
+            XCTAssertEqual(entry.date, now, name)
+            XCTAssertEqual(entry.state, playback, name)
+            XCTAssertEqual(timeline.policy, .after(now.addingTimeInterval(15 * 60)), name)
+
+            let snapshot = TunerSnapshot.from(entry.state)
             for lane in LiveLane.allCases {
                 let item = snapshot.laneItem(for: lane)
-                _ = LiveMarquee.presentation(
-                    text: item.mediumLine, fontSize: layout.titleFontSize, layout: layout,
-                    position: step.position, reduceMotion: false
-                )
-                XCTAssertEqual(TunerActions.widget.play(item.station), WidgetAction.play(lane.station).url)
+                XCTAssertEqual(TunerActions.widget.play(item.station), WidgetAction.play(lane.station).url, name)
             }
         }
 
-        XCTAssertEqual(playing, before)
-        XCTAssertEqual(snapshot.current, .islandTime)
         XCTAssertTrue(spy.playedStations.isEmpty)
         XCTAssertEqual(spy.toggleCallCount, 0)
         XCTAssertTrue(spy.volumeDeltas.isEmpty)

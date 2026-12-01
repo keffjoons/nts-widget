@@ -39,7 +39,7 @@ EXPECTED_TWO_LANE_PREVIEWS=(
   "05-medium-idle.png:688:328"
   "06-medium-short-titles.png:688:328"
   "07-medium-long-and-missing.png:688:328"
-  "08-medium-reduce-motion.png:688:328"
+  "08-medium-long-title-no-detail.png:688:328"
   "09-medium-mixtape-connecting.png:688:328"
   "10-large-nts1-playing.png:688:688"
   "11-large-nts2-playing.png:688:688"
@@ -48,22 +48,6 @@ EXPECTED_TWO_LANE_PREVIEWS=(
   "14-large-idle.png:688:688"
   "15-large-long-and-missing.png:688:688"
   "16-large-nts1-failed.png:688:688"
-)
-
-# Right-to-left marquee scrub frames and looping GIFs for the two-lane layout.
-EXPECTED_TWO_LANE_MOTION=(
-  "medium-marquee-rtl-000.png:688:328"
-  "medium-marquee-rtl-025.png:688:328"
-  "medium-marquee-rtl-050.png:688:328"
-  "medium-marquee-rtl-075.png:688:328"
-  "medium-marquee-rtl-100.png:688:328"
-  "medium-marquee-rtl.gif:688:328"
-  "large-marquee-rtl-000.png:688:688"
-  "large-marquee-rtl-025.png:688:688"
-  "large-marquee-rtl-050.png:688:688"
-  "large-marquee-rtl-075.png:688:688"
-  "large-marquee-rtl-100.png:688:688"
-  "large-marquee-rtl.gif:688:688"
 )
 
 usage() {
@@ -75,7 +59,7 @@ Commands:
   build-preview  Compile scripts/render-v2.swift with Shared/ sources into scratch dir.
   test           Run xcodebuild unit tests with isolated DerivedData and persistent logs/xcresult.
                  Refuses to run unless the host app skips its services under XCTest.
-  render         Build and run the renderer, validate the layout's exact PNG (and motion) set, write manifest.
+  render         Build and run the renderer, validate the layout's exact PNG set, write manifest.
   run            Execute doctor, test, render, and scratch cleanup end to end.
   cleanup        Delete only the disposable scratch directory. Never deletes evidence.
 
@@ -372,21 +356,17 @@ cmd_render() {
   assert_outside_repo "out-dir" "$repo" "$out_dir"
   scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
 
-  local layout expected_previews expected_motion=()
+  local layout expected_previews
   layout="$(preview_layout "$repo")"
   case "$layout" in
     hardware) expected_previews=("${EXPECTED_HARDWARE_PREVIEWS[@]}") ;;
-    two-lane)
-      expected_previews=("${EXPECTED_TWO_LANE_PREVIEWS[@]}")
-      expected_motion=("${EXPECTED_TWO_LANE_MOTION[@]}")
-      ;;
+    two-lane) expected_previews=("${EXPECTED_TWO_LANE_PREVIEWS[@]}") ;;
     *) die "unrecognized TunerWidgetView layout in $repo/Shared/TunerChrome.swift; add its PNG set to verify-nts-widget.sh" ;;
   esac
 
   local previews_dir="$out_dir/previews"
-  local motion_dir="$out_dir/motion"
-  if compgen -G "$previews_dir/*.png" >/dev/null || compgen -G "$motion_dir/*" >/dev/null; then
-    die "previews already exist in $previews_dir or $motion_dir (use a fresh --out-dir)"
+  if compgen -G "$previews_dir/*.png" >/dev/null; then
+    die "previews already exist in $previews_dir (use a fresh --out-dir)"
   fi
   mkdir -p "$previews_dir" "$scratch"
 
@@ -399,7 +379,6 @@ cmd_render() {
 
   local render_log="$out_dir/render-preview.log"
   local render_args=()
-  [[ ${#expected_motion[@]} -gt 0 ]] && render_args+=(--motion-dir "$motion_dir")
   [[ -d "$repo/Fonts" ]] && render_args+=(--fonts-dir "$repo/Fonts")
   if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" ${render_args[@]+"${render_args[@]}"} 2>&1 | tee "$render_log"; then
     die "renderer exited non-zero (log: $render_log)"
@@ -409,30 +388,7 @@ cmd_render() {
   printf '# layout=%s renderer=%s\n' "$layout" "$PREVIEW_RENDERER" > "$manifest"
   validate_image_set "$previews_dir" "$layout" "$manifest" "${expected_previews[@]}"
 
-  if [[ ${#expected_motion[@]} -gt 0 ]]; then
-    validate_image_set "$motion_dir" "$layout" "$manifest" "${expected_motion[@]}"
-    local family frames
-    for family in medium large; do
-      # Progress 1.0 is one whole loop, so it must draw the same pixels as 0.0.
-      cmp -s "$motion_dir/$family-marquee-rtl-000.png" "$motion_dir/$family-marquee-rtl-100.png" \
-        || die "$family marquee loop is not seamless: progress 0 and 1 frames differ"
-      cmp -s "$motion_dir/$family-marquee-rtl-000.png" "$motion_dir/$family-marquee-rtl-050.png" \
-        && die "$family marquee does not move: progress 0 and 0.5 frames are identical"
-      # Match the renderer's whole "wrote <path> (<n> frames)" line by prefix, so
-      # a path containing spaces is never split into fields. ENVIRON, unlike
-      # awk -v, does not interpret backslashes in the path.
-      frames="$(GIF_LINE_PREFIX="wrote $motion_dir/$family-marquee-rtl.gif (" awk '
-        index($0, ENVIRON["GIF_LINE_PREFIX"]) == 1 {
-          rest = substr($0, length(ENVIRON["GIF_LINE_PREFIX"]) + 1)
-          if (rest ~ /^[0-9]+ frames\)$/) { sub(/ frames\)$/, "", rest); print rest }
-        }' "$render_log")"
-      [[ "$frames" == 32 ]] || die "$family-marquee-rtl.gif has '${frames:-no}' frames (need 32)"
-      echo "$family marquee: seamless loop, $frames GIF frames"
-    done
-  fi
-
   echo "preview_count: ${#expected_previews[@]}"
-  echo "motion_count: ${#expected_motion[@]}"
   echo "preview_manifest: $manifest"
 }
 
@@ -480,6 +436,7 @@ cmd_test() {
 
   local result_bundle="$out_dir/test-results.xcresult"
   local test_log="$out_dir/xcodebuild-test.log"
+  local destination="platform=macOS,arch=$(uname -m)"
   [[ ! -e "$result_bundle" ]] || die "result bundle already exists (use a fresh --out-dir): $result_bundle"
 
   local only_args=()
@@ -495,7 +452,7 @@ cmd_test() {
     DEVELOPER_DIR="$DEV_DIR" "$XB" \
       -project "$repo/NTSWidgetHost.xcodeproj" \
       -scheme NTSWidgetHost \
-      -destination 'platform=macOS' \
+      -destination "$destination" \
       -derivedDataPath "$scratch/DerivedData" \
       -resultBundlePath "$result_bundle" \
       "${only_args[@]}" \
@@ -504,7 +461,7 @@ cmd_test() {
     DEVELOPER_DIR="$DEV_DIR" "$XB" \
       -project "$repo/NTSWidgetHost.xcodeproj" \
       -scheme NTSWidgetHost \
-      -destination 'platform=macOS' \
+      -destination "$destination" \
       -derivedDataPath "$scratch/DerivedData" \
       -resultBundlePath "$result_bundle" \
       test 2>&1 | tee "$test_log"

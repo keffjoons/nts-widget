@@ -37,13 +37,14 @@ installed widget can show.
    left of NTS 2, side by side; in large, NTS 1 is stacked above NTS 2.
 3. In both sizes, confirm the recessed readout shows two rows at all times, in
    every state (idle, playing, paused, connecting, failed, mixtape): NTS 1 with
-   a red cue bar and tint above NTS 2 with a white/bone cue bar and tint, each
-   with its live show title or a muted `Live radio`. Neither row carries a
+   a red cue dot above NTS 2 with a bone cue dot, each with its live show
+   title or a `Live radio` fallback. Neither row carries a
    number badge, and no mixtape name appears in the readout, even while a
    mixtape plays.
-4. With a title too long for its row, confirm it slides right to left on a
-   seamless loop; a title that fits stays still. With Reduce Motion on, an
-   overflowing title stays still and is tail-truncated.
+4. Confirm each title sits above its optional detail and the text is vertically
+   centered beside the cue dot. Check that a long title ends in an ellipsis
+   and uses up to two lines when there is no detail. During station switches,
+   check the provider log for `getTimeline` with `entries=1`.
 
 ## Faceplate controls
 

@@ -8,9 +8,10 @@ enum Theme {
     /// Container background — the chassis' base anodised tone.
     static let ground = Color(hex: 0x1B1C1E)
     /// Primary readout text.
-    static let ink = Color(hex: 0xF3F3F3)
+    static let ink = Color(hex: 0xECEAE4)
     /// Secondary readout text.
-    static let muted = Color(hex: 0xA8A8A8)
+    static let muted = Color(hex: 0x8F8F88)
+    static let readoutFault = Color(hex: 0xDD3A28)
 
     /// Hardware faceplate materials.
     enum Hardware {

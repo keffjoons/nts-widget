@@ -1,16 +1,9 @@
 // Desktop widget for NTS Radio (Shared/TunerChrome.swift). Playback lives in
 // the host app; controls are ntsradio:// links, see Shared/WidgetAction.swift.
-// Both live channels always show in the readout. When a title or detail is
-// wider than its lane, the timeline carries a slice of wall-clock marquee steps.
+// Both live channels always show in the readout.
 import SwiftUI
 import WidgetKit
 import os
-
-struct NTSWidgetEntry: TimelineEntry {
-    let date: Date
-    let state: SharedPlayerState
-    var marquee = MarqueePosition()
-}
 
 struct NTSWidgetProvider: TimelineProvider {
     private let stateStore = SharedPlayerStateFileStore()
@@ -27,17 +20,9 @@ struct NTSWidgetProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<NTSWidgetEntry>) -> Void) {
         let loaded = stateStore.load()
         let now = Date.now
-        let needsMotion = LiveMarqueeSchedule.needsMotion(
-            state: loaded,
-            widgetSize: context.displaySize,
-            family: context.family
-        )
-        let schedule = LiveMarqueeSchedule(startingAt: now, needsMotion: needsMotion, interactive: loaded.isConnecting)
-        let entries = schedule.steps.map { step in
-            NTSWidgetEntry(date: step.date, state: loaded, marquee: step.position)
-        }
-        logger.log("getTimeline isPlaying=\(loaded.isPlaying, privacy: .public) station=\(loaded.currentStation?.rawValue ?? "nil", privacy: .public) entries=\(entries.count, privacy: .public)")
-        completion(Timeline(entries: entries, policy: .after(schedule.nextRefresh)))
+        let timeline = NTSWidgetEntry.timeline(state: loaded, now: now)
+        logger.log("getTimeline isPlaying=\(loaded.isPlaying, privacy: .public) station=\(loaded.currentStation?.rawValue ?? "nil", privacy: .public) entries=\(timeline.entries.count, privacy: .public)")
+        completion(timeline)
     }
 }
 
@@ -49,8 +34,7 @@ struct NTSWidgetEntryView: View {
         TunerWidgetView(
             snapshot: .from(entry.state),
             family: family,
-            actions: .widget,
-            marquee: entry.marquee
+            actions: .widget
         )
         .containerBackground(for: .widget) { Theme.ground }
     }
