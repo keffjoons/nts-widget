@@ -69,6 +69,36 @@ final class StationTests: XCTestCase {
         XCTAssertEqual(TunerSnapshot.from(state).dialPosition, 7)
     }
 
+    func testShortestDialDeltaAcrossTwelveOClockAndAtHalfTurns() {
+        XCTAssertEqual(Station.shortestDialDelta(from: 15, to: 0), 1)
+        XCTAssertEqual(Station.shortestDialDelta(from: 0, to: 15), -1)
+        XCTAssertEqual(Station.shortestDialDelta(from: 2, to: 14), -4)
+        XCTAssertEqual(Station.shortestDialDelta(from: 14, to: 2), 4)
+        XCTAssertEqual(Station.shortestDialDelta(from: 3, to: 11), 8)
+        XCTAssertEqual(Station.shortestDialDelta(from: 11, to: 3), -8)
+        XCTAssertEqual(Station.shortestDialDelta(from: 4, to: 4), 0)
+    }
+
+    func testWeightedDialDurationsAndDeceleratingClickOffsets() {
+        XCTAssertEqual(DialMotion.duration(forSteps: 0), 0.29, accuracy: 0.000001)
+        XCTAssertEqual(DialMotion.duration(forSteps: 1), 0.29, accuracy: 0.000001)
+        XCTAssertEqual(DialMotion.duration(forSteps: 4), 0.515, accuracy: 0.000001)
+        XCTAssertEqual(DialMotion.duration(forSteps: 8), 0.815, accuracy: 0.000001)
+        XCTAssertEqual(DialMotion.duration(forSteps: 9), 0.815, accuracy: 0.000001)
+        XCTAssertEqual(DialMotion.clickOffsets(forSteps: -1), [])
+        XCTAssertEqual(DialMotion.clickOffsets(forSteps: 0), [])
+        XCTAssertEqual(DialMotion.clickOffsets(forSteps: 1), [0])
+        for steps in 2...8 {
+            let offsets = DialMotion.clickOffsets(forSteps: steps)
+            XCTAssertEqual(offsets.count, steps)
+            XCTAssertEqual(offsets.first, 0)
+            XCTAssertEqual(offsets.last, DialMotion.duration(forSteps: steps))
+            let intervals = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
+            XCTAssertTrue(intervals.allSatisfy { $0 > 0 })
+            XCTAssertTrue(zip(intervals, intervals.dropFirst()).allSatisfy { $0 < $1 })
+        }
+    }
+
     func testDialOrderLeavesAPIOrderAlone() {
         XCTAssertEqual(Station.mixtapes.first, .poolside)
         XCTAssertEqual(Station.mixtapes.last, .fieldRecordings)
@@ -439,26 +469,27 @@ final class LiveReadoutTests: XCTestCase {
             for step in [0, 1, 7, 1_000_000] {
                 XCTAssertEqual(
                     LiveMarquee.presentation(title: title, layout: medium, position: MarqueePosition(step: step), reduceMotion: false),
-                    .stationary
+                    .stationary(text: title)
                 )
             }
         }
     }
 
-    func testMarqueeProgressScrubCoversExactlyOneLoop() {
+    func testMarqueeProgressScrubCoversExactlyOneLoopWithBulletSeparator() {
         let large = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
-        let cycle = large.titleWidth(longTitle) + LiveMarquee.gap
-        func offset(_ progress: Double) -> CGFloat? {
+        let loop = longTitle + " • "
+        let cycle = large.titleWidth(loop)
+        func travel(_ progress: Double) -> CGFloat? {
             let presentation = LiveMarquee.presentation(title: longTitle, layout: large, position: MarqueePosition(progress: progress), reduceMotion: false)
-            guard case let .scrolling(offset, copies, cycleLength) = presentation else { return nil }
-            XCTAssertEqual(copies, 2)
+            guard case let .scrolling(text, offset, firstVisibleCopy, cycleLength) = presentation else { return nil }
+            XCTAssertEqual(text, loop)
             XCTAssertEqual(cycleLength, cycle)
-            return offset
+            return CGFloat(firstVisibleCopy) * cycleLength + offset
         }
-        XCTAssertEqual(offset(0), 0)
-        XCTAssertEqual(offset(0.5), cycle / 2)
-        XCTAssertEqual(offset(1), cycle, "progress 1 is one whole loop, drawn identically to 0")
-        XCTAssertEqual(offset(4), cycle, "progress clamps to one loop")
+        XCTAssertEqual(travel(0), 0)
+        XCTAssertEqual(travel(0.5), cycle / 2)
+        XCTAssertEqual(travel(1), cycle)
+        XCTAssertEqual(travel(4), cycle, "progress clamps to one loop")
     }
 
     func testReduceMotionKeepsATruncatedTitleStill() {
@@ -467,7 +498,7 @@ final class LiveReadoutTests: XCTestCase {
             for position in [MarqueePosition(step: 0), MarqueePosition(step: 12), MarqueePosition(progress: 0.5)] {
                 XCTAssertEqual(
                     LiveMarquee.presentation(title: longTitle, layout: layout, position: position, reduceMotion: true),
-                    .stationary
+                    .stationary(text: longTitle)
                 )
             }
         }
@@ -484,78 +515,67 @@ final class LiveReadoutTests: XCTestCase {
         XCTAssertEqual(schedule.nextRefresh, start.addingTimeInterval(15 * 60))
     }
 
-    func testOverflowingTitlesUseOneEntryDuringInteraction() {
-        let start = Date.now
-        var interacting = state(.nts1, playing: true, status: "Connecting NTS 1", nts1: longTitle, nts2: longTitle)
-        func entryCount() -> Int {
-            let needsMotion = LiveMarqueeSchedule.needsMotion(state: interacting, widgetSize: mediumSize, family: .systemMedium)
-            return LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion).steps.count
+    func testConnectingGetsThreeGridEntriesAndPauseKeepsScrolling() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_031.5)
+        var playback = state(.nts1, playing: true, status: "Connecting NTS 1", nts1: longTitle, nts2: longTitle)
+        func schedule() -> LiveMarqueeSchedule {
+            let needsMotion = LiveMarqueeSchedule.needsMotion(state: playback, widgetSize: mediumSize, family: .systemMedium)
+            return LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion, interactive: playback.isConnecting)
         }
 
-        XCTAssertTrue(TunerSnapshot.from(interacting).isConnecting)
-        XCTAssertEqual(entryCount(), 1)
-        interacting.statusText = "Playing NTS 1"
-        XCTAssertEqual(entryCount(), 17)
-        interacting.isPlaying = false
-        interacting.statusText = "Paused"
-        interacting.deferMarquee = true
-        XCTAssertFalse(TunerSnapshot.from(interacting).isConnecting)
-        XCTAssertEqual(entryCount(), 1)
-        interacting.deferMarquee = false
-        XCTAssertEqual(entryCount(), 17)
+        let connecting = schedule()
+        XCTAssertEqual(connecting.steps.map(\.date.timeIntervalSinceReferenceDate), [800_000_030, 800_000_032, 800_000_034])
+        XCTAssertEqual(connecting.steps.map(\.position.step), [15, 0, 1])
+        XCTAssertEqual(connecting.nextRefresh, connecting.steps.last?.date)
+
+        playback.statusText = "Playing NTS 1"
+        let playing = schedule()
+        XCTAssertEqual(playing.steps.count, 17)
+        XCTAssertEqual(Array(playing.steps.prefix(3)), connecting.steps)
+        playback.isPlaying = false
+        playback.statusText = "Paused"
+        playback.deferMarquee = true
+        XCTAssertEqual(schedule().steps, playing.steps)
     }
 
-    func testOverflowingMarqueeRunsABoundedBurstThenRestsAtTheStartOfBothTitles() throws {
-        let start = Date(timeIntervalSinceReferenceDate: 800_000_001)
-        let onlyNTS2Overflows = state(.islandTime, playing: true, status: "Playing Island Time", nts1: "Zakia", nts2: longTitle)
-        let overflowing = state(.islandTime, playing: false, status: "Paused", nts1: longTitle, nts2: longTitle + " LIVE")
+    func testWallClockRolloverKeepsVisibleCopiesMovingForward() throws {
+        let epochStart = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let start = epochStart.addingTimeInterval(30.75)
+        let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: true)
+        let reloaded = LiveMarqueeSchedule(startingAt: start.addingTimeInterval(0.5), needsMotion: true)
+        XCTAssertEqual(reloaded.steps, schedule.steps)
+        XCTAssertEqual(schedule.steps.first?.position, MarqueePosition(step: 15, burstID: 25_000_000))
+        XCTAssertEqual(schedule.steps[1].position, MarqueePosition(step: 0, burstID: 25_000_001))
+        XCTAssertEqual(schedule.steps.last?.date, epochStart.addingTimeInterval(62))
+        XCTAssertEqual(schedule.nextRefresh, schedule.steps.last?.date)
+        for (index, entry) in schedule.steps.enumerated() {
+            XCTAssertEqual(entry.date, epochStart.addingTimeInterval(30 + Double(index) * 2))
+            XCTAssertEqual(entry.position.burstID * 16 + entry.position.step, 400_000_015 + index)
+        }
+
         for (size, family) in [(mediumSize, WidgetFamily.systemMedium), (largeSize, .systemLarge)] {
-            XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: onlyNTS2Overflows, widgetSize: size, family: family))
-            let needsMotion = LiveMarqueeSchedule.needsMotion(state: overflowing, widgetSize: size, family: family)
-            XCTAssertTrue(needsMotion)
-            let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion)
-            XCTAssertEqual(schedule.steps.count, 17)
-            let burstID = try XCTUnwrap(schedule.steps.first?.position.burstID)
-            let reloaded = LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion)
-            let interrupted = LiveMarqueeSchedule(startingAt: start, needsMotion: false)
-            XCTAssertNotEqual(reloaded.steps.first?.position.burstID, burstID)
-            XCTAssertNotEqual(interrupted.steps.first?.position.burstID, burstID)
-            for (index, step) in schedule.steps.enumerated() {
-                XCTAssertEqual(step.date, start.addingTimeInterval(Double(index) * 2))
-                XCTAssertEqual(step.position, MarqueePosition(step: index, burstID: burstID))
-            }
-
-            let resting = try XCTUnwrap(schedule.steps.last)
-            XCTAssertEqual(resting.date, start.addingTimeInterval(32))
-            XCTAssertEqual(schedule.nextRefresh, resting.date.addingTimeInterval(LiveMarquee.stepInterval))
-            XCTAssertEqual(resting.position.step, LiveMarqueeSchedule.maxScrollingSteps)
-            XCTAssertNil(resting.position.progress)
-
+            let track = state(.islandTime, playing: false, status: "Paused", nts1: "Zakia", nts2: longTitle)
+            XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: track, widgetSize: size, family: family))
             let layout = ReadoutLayout(widgetSize: size, family: family)
-            let snapshot = TunerSnapshot.from(overflowing)
-            // Exercise both a multi-cycle burst and titles that need a whole
-            // burst to travel just one cycle.
-            let titles = LiveLane.allCases.map { snapshot.laneItem(for: $0).title }
-                + (family == .systemMedium ? ["Soup To Nuts w/ babyschön"] : [])
+            let titles = family == .systemMedium ? [longTitle, "Soup To Nuts w/ babyschön"] : [longTitle]
             for title in titles {
-                let cycle = layout.titleWidth(title) + LiveMarquee.gap
-                var previousOffset: CGFloat = -1
-                for step in schedule.steps {
-                    let presentation = LiveMarquee.presentation(
-                        title: title, layout: layout, position: step.position, reduceMotion: false
-                    )
-                    guard case let .scrolling(offset, copies, cycleLength) = presentation else {
+                func presentation(_ position: MarqueePosition) -> LiveMarquee.Presentation {
+                    LiveMarquee.presentation(title: title, layout: layout, position: position, reduceMotion: false)
+                }
+                let end = MarqueePosition(step: 16, burstID: 25_000_000)
+                XCTAssertEqual(presentation(end), presentation(schedule.steps[1].position))
+
+                var previous: (copy: Int, offset: CGFloat)?
+                for entry in schedule.steps {
+                    guard case let .scrolling(_, offset, copy, cycle) = presentation(entry.position) else {
                         return XCTFail("expected \(title) to scroll")
                     }
-                    XCTAssertGreaterThan(offset, previousOffset, "\(title), step \(step.position.step)")
-                    XCTAssertEqual(cycleLength, cycle)
-                    if step.position.step == 0 { XCTAssertEqual(offset, 0) }
-                    if step == resting {
-                        XCTAssertEqual(offset, CGFloat(copies - 1) * cycle)
-                        XCTAssertEqual(offset.truncatingRemainder(dividingBy: cycle), 0)
-                        XCTAssertGreaterThanOrEqual(CGFloat(copies) * cycle - offset, layout.laneWidth)
+                    if let previous {
+                        let advance = CGFloat(copy - previous.copy) * cycle + offset - previous.offset
+                        XCTAssertGreaterThan(advance, 0)
+                        XCTAssertLessThan(advance, cycle)
                     }
-                    previousOffset = offset
+                    previous = (copy, offset)
                 }
             }
         }

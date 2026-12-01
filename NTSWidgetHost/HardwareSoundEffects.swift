@@ -14,6 +14,8 @@ enum HardwareSoundCue: String, CaseIterable, Sendable {
 @MainActor
 protocol SoundEffectPlaying {
     func play(_ cue: HardwareSoundCue)
+    func playDialTurn(steps: Int)
+    func stopDialTurn()
     func startTuningLoop()
     func stopTuningLoop(playLock: Bool)
 }
@@ -22,6 +24,8 @@ struct NoopSoundEffects: SoundEffectPlaying {
     nonisolated init() {}
 
     func play(_ cue: HardwareSoundCue) {}
+    func playDialTurn(steps: Int) {}
+    func stopDialTurn() {}
     func startTuningLoop() {}
     func stopTuningLoop(playLock: Bool) {}
 }
@@ -64,6 +68,7 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     private var voicePools: [HardwareSoundCue: VoicePool] = [:]
     private var tuningVoice: (any SoundEffectVoice)?
     private let tuningVolume: Float = 0.28
+    nonisolated(unsafe) private var dialTurnTask: Task<Void, Never>?
     nonisolated(unsafe) private var watchdogTask: Task<Void, Never>?
     nonisolated(unsafe) private var fadeStopTask: Task<Void, Never>?
 
@@ -90,14 +95,20 @@ final class HardwareSoundEffects: SoundEffectPlaying {
             }
 
             var voices: [any SoundEffectVoice] = []
-            for _ in 0..<(cue == .tunerLoop ? 1 : 2) {
+            let voiceCount: Int
+            switch cue {
+            case .tunerLoop: voiceCount = 1
+            case .dialDetent: voiceCount = 4
+            default: voiceCount = 2
+            }
+            for _ in 0..<voiceCount {
                 do {
                     let voice = try makeVoice(url)
                     if cue == .tunerLoop {
                         voice.numberOfLoops = -1
                         voice.volume = 0
                     } else {
-                        voice.volume = cue == .tunerLock ? 0.26 : 0.50
+                        voice.volume = cue == .tunerLock ? 0.55 : 0.50
                     }
                     if !voice.prepareToPlay() {
                         logger.warning("could not prepare cue=\(cue.rawValue, privacy: .public)")
@@ -116,6 +127,7 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     }
 
     deinit {
+        dialTurnTask?.cancel()
         watchdogTask?.cancel()
         fadeStopTask?.cancel()
     }
@@ -125,6 +137,33 @@ final class HardwareSoundEffects: SoundEffectPlaying {
         if voicePools[cue]?.play() == false {
             logger.error("could not play cue=\(cue.rawValue, privacy: .public)")
         }
+    }
+
+    func playDialTurn(steps: Int) {
+        stopDialTurn()
+        guard !suppressPlayback, isEnabled, steps > 0 else { return }
+        play(.dialDetent)
+
+        let offsets = DialMotion.clickOffsets(forSteps: steps)
+        guard offsets.count > 1 else { return }
+        dialTurnTask = Task { [weak self, sleep] in
+            for (previous, next) in zip(offsets, offsets.dropFirst()) {
+                do {
+                    try Task.checkCancellation()
+                    try await sleep(next - previous)
+                    try Task.checkCancellation()
+                } catch {
+                    return
+                }
+                self?.play(.dialDetent)
+            }
+            self?.dialTurnTask = nil
+        }
+    }
+
+    func stopDialTurn() {
+        dialTurnTask?.cancel()
+        dialTurnTask = nil
     }
 
     func startTuningLoop() {

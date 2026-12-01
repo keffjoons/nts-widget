@@ -31,13 +31,17 @@ final class HardwareSoundEffectsTests: XCTestCase {
         XCTAssertTrue(player.isEnabled)
         for cue in HardwareSoundCue.allCases {
             let pool = try XCTUnwrap(voices[cue.rawValue])
-            XCTAssertEqual(pool.count, cue == .tunerLoop ? 1 : 2)
+            switch cue {
+            case .tunerLoop: XCTAssertEqual(pool.count, 1)
+            case .dialDetent: XCTAssertEqual(pool.count, 4)
+            default: XCTAssertEqual(pool.count, 2)
+            }
             for voice in pool {
                 XCTAssertEqual(voice.prepareCalls, 1)
                 XCTAssertEqual(voice.numberOfLoops, cue == .tunerLoop ? -1 : 0)
                 switch cue {
                 case .tunerLoop: XCTAssertEqual(voice.volume, 0)
-                case .tunerLock: XCTAssertEqual(voice.volume, 0.26)
+                case .tunerLock: XCTAssertEqual(voice.volume, 0.55)
                 default: XCTAssertEqual(voice.volume, 0.50)
                 }
             }
@@ -142,6 +146,66 @@ final class HardwareSoundEffectsTests: XCTestCase {
     }
 
     @MainActor
+    func testDialTurnPlaysFirstClickImmediatelyAndSchedulesEveryRemainingDetent() async throws {
+        let (player, voices, sleeper) = try makeDialPlayer()
+        defer { sleeper.finish() }
+        let offsets = DialMotion.clickOffsets(forSteps: 8)
+        let waits = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
+
+        player.playDialTurn(steps: 0)
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[], [], [], []])
+        player.playDialTurn(steps: 8)
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [], [], []])
+        XCTAssertTrue(sleeper.waits.isEmpty)
+        for index in waits.indices {
+            await sleeper.drain { sleeper.waits.count > index }
+            XCTAssertEqual(sleeper.waits.last, waits[index])
+            sleeper.wake(index)
+        }
+        await sleeper.drain { voices.last?.playedAtTimes.count == 2 }
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0, 0], [0, 0], [0, 0], [0, 0]])
+        XCTAssertEqual(sleeper.waits, waits)
+    }
+
+    @MainActor
+    func testReplacingAndStoppingTurnDropsClicksEvenWhenOldSleepReturns() async throws {
+        let (player, voices, sleeper) = try makeDialPlayer()
+        defer { sleeper.finish() }
+
+        player.playDialTurn(steps: 8)
+        await sleeper.drain { sleeper.waits.count == 1 }
+        player.playDialTurn(steps: 3)
+        await sleeper.drain { sleeper.waits.count == 2 }
+        sleeper.wake(0)
+        await sleeper.drain { sleeper.wokenCount == 1 }
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [], []])
+
+        sleeper.wake(1)
+        await sleeper.drain { sleeper.waits.count == 3 }
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [0], []])
+        player.stopDialTurn()
+        sleeper.wake(2)
+        await sleeper.drain { sleeper.wokenCount == 3 }
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [0], []])
+        XCTAssertEqual(voices.map(\.stopCalls), [0, 0, 0, 0])
+    }
+
+    @MainActor
+    private func makeDialPlayer() throws -> (HardwareSoundEffects, [RecordingVoice], SoundSleeper) {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "HardwareSoundEffectsTests.\(UUID())"))
+        let sleeper = SoundSleeper()
+        var voices: [RecordingVoice] = []
+        let player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false, sleep: sleeper.sleep) { url in
+            let voice = RecordingVoice()
+            if url.lastPathComponent == "dial_detent.caf" {
+                voices.append(voice)
+            }
+            return voice
+        }
+        return (player, voices, sleeper)
+    }
+
+    @MainActor
     private func makeTuningPlayer() throws -> (HardwareSoundEffects, RecordingVoice, RecordingVoice, SoundSleeper) {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "HardwareSoundEffectsTests.\(UUID())"))
         let loop = RecordingVoice()
@@ -160,22 +224,22 @@ final class HardwareSoundEffectsTests: XCTestCase {
 
 @MainActor
 final class WidgetActionSoundEffectsTests: XCTestCase {
-    func testEveryWidgetActionPlaysItsMechanicalCueBeforePlayback() async {
-        let cases: [(String, WidgetAction, Station?, Bool, HardwareSoundCue, RecordingSounds.Event?)] = [
-            ("live start", .play(.nts1), nil, false, .channelPress, .start),
-            ("live stop", .play(.nts1), .nts1, true, .channelPress, .stop(playLock: false)),
-            ("live switch", .play(.nts2), .nts1, true, .channelPress, .start),
-            ("live resume", .play(.nts2), .nts2, false, .channelPress, .start),
-            ("mixtape start", .play(.poolside), nil, false, .dialDetent, .start),
-            ("mixtape stop", .play(.poolside), .poolside, true, .dialDetent, .stop(playLock: false)),
-            ("toggle play", .toggle, .nts1, false, .capPlay, .start),
-            ("toggle pause", .toggle, .nts1, true, .capPause, .stop(playLock: false)),
-            ("AirPlay", .airplay, nil, false, .airplayClick, nil),
-            ("volume up", .adjustVolume(.up), nil, false, .dialDetent, nil),
-            ("volume down", .adjustVolume(.down), nil, false, .dialDetent, nil),
+    func testWidgetHandlerPlaysItsOwnMechanicalCuesBeforePlayback() async {
+        let cases: [(String, WidgetAction, Station?, Bool, HardwareSoundCue?)] = [
+            ("live start", .play(.nts1), nil, false, .channelPress),
+            ("live stop", .play(.nts1), .nts1, true, .channelPress),
+            ("live switch", .play(.nts2), .nts1, true, .channelPress),
+            ("live resume", .play(.nts2), .nts2, false, .channelPress),
+            ("mixtape start", .play(.poolside), nil, false, nil),
+            ("mixtape stop", .play(.poolside), .poolside, true, nil),
+            ("toggle play", .toggle, .nts1, false, .capPlay),
+            ("toggle pause", .toggle, .nts1, true, .capPause),
+            ("AirPlay", .airplay, nil, false, .airplayClick),
+            ("volume up", .adjustVolume(.up), nil, false, .dialDetent),
+            ("volume down", .adjustVolume(.down), nil, false, .dialDetent),
         ]
 
-        for (name, action, station, isPlaying, click, tuning) in cases {
+        for (name, action, station, isPlaying, click) in cases {
             var state = SharedPlayerState.idle()
             state.currentStation = station
             state.isPlaying = isPlaying
@@ -190,7 +254,7 @@ final class WidgetActionSoundEffectsTests: XCTestCase {
             )
 
             let playback = handler.perform(action)
-            let expected = [.play(click)] + [tuning].compactMap { $0 }
+            let expected: [RecordingSounds.Event] = click.map { [.play($0)] } ?? []
             XCTAssertEqual(sounds.events, expected, name)
             XCTAssertTrue(controller.playedStations.isEmpty, name)
             XCTAssertEqual(controller.toggleCallCount, 0, name)
@@ -201,12 +265,37 @@ final class WidgetActionSoundEffectsTests: XCTestCase {
             XCTAssertEqual(sounds.events, expected, name)
         }
     }
+
+    func testWidgetMixtapeJumpAndLiveSwitchShareThePlayerSoundState() async {
+        let sounds = RecordingSounds()
+        let player = RadioPlayerService(
+            engine: MockRadioPlaybackEngine(),
+            stateStore: InMemorySharedPlayerStateStore(),
+            widgetReloader: MockWidgetReloader(),
+            metadataService: StubMetadataService(results: [.failure(URLError(.notConnectedToInternet))]),
+            soundEffects: sounds
+        )
+        let handler = WidgetActionURLHandler(
+            controller: { player },
+            soundEffects: sounds,
+            currentState: { player.currentState() }
+        )
+
+        await handler.perform(.play(.islandTime)).value
+        XCTAssertEqual(sounds.events, [.turn(5), .start])
+        await handler.perform(.play(.nts1)).value
+        XCTAssertEqual(sounds.events.suffix(4), [.play(.channelPress), .stop(playLock: false), .stopDial, .start])
+        await handler.perform(.toggle).value
+        XCTAssertEqual(sounds.events.suffix(3), [.play(.capPause), .stopDial, .stop(playLock: false)])
+    }
 }
 
 @MainActor
 final class RecordingSounds: SoundEffectPlaying {
     enum Event: Equatable {
         case play(HardwareSoundCue)
+        case turn(Int)
+        case stopDial
         case start
         case stop(playLock: Bool)
     }
@@ -215,6 +304,14 @@ final class RecordingSounds: SoundEffectPlaying {
 
     func play(_ cue: HardwareSoundCue) {
         events.append(.play(cue))
+    }
+
+    func playDialTurn(steps: Int) {
+        events.append(.turn(steps))
+    }
+
+    func stopDialTurn() {
+        events.append(.stopDial)
     }
 
     func startTuningLoop() {

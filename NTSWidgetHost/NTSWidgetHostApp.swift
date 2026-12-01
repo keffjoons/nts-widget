@@ -122,36 +122,23 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
 
         switch action {
         case .play(let station):
-            let current = currentState()
-            soundEffects.play(station.isLive ? .channelPress : .dialDetent)
-            if current.currentStation == station && current.isPlaying {
-                soundEffects.stopTuningLoop(playLock: false)
-            } else {
-                soundEffects.startTuningLoop()
-            }
+            if station.isLive { soundEffects.play(.channelPress) }
             logger.log("widget link play station=\(station.rawValue, privacy: .public)")
             return Task { @MainActor in
                 do {
                     _ = try await controller.play(station: station)
                 } catch {
-                    soundEffects.stopTuningLoop(playLock: false)
                     logger.error("play failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }
         case .toggle:
             let isPlaying = currentState().isPlaying
             soundEffects.play(isPlaying ? .capPause : .capPlay)
-            if isPlaying {
-                soundEffects.stopTuningLoop(playLock: false)
-            } else {
-                soundEffects.startTuningLoop()
-            }
             logger.log("widget link toggle")
             return Task { @MainActor in
                 do {
                     _ = try await controller.togglePlayback()
                 } catch {
-                    soundEffects.stopTuningLoop(playLock: false)
                     logger.error("toggle failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }

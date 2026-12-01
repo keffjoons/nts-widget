@@ -18,9 +18,6 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private let stateStore: SharedPlayerStateStoring
     private let widgetReloader: WidgetReloading
     private let soundEffects: SoundEffectPlaying
-    private let marqueeSettleDelay: TimeInterval
-    private let marqueeSettleSleep: @MainActor (TimeInterval) async throws -> Void
-    nonisolated(unsafe) private var marqueeSettleTask: Task<Void, Never>?
     private var pendingStation: Station?
     private let now: @Sendable () -> Date
     /// The host's one metadata loop. `nonisolated(unsafe)` lets `deinit` cancel it.
@@ -44,8 +41,6 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         metadataService: NTSLiveMetadataFetching = NTSLiveMetadataService(),
         initialState: SharedPlayerState? = nil,
         soundEffects: SoundEffectPlaying = NoopSoundEffects(),
-        marqueeSettleDelay: TimeInterval = 1.2,
-        marqueeSettleSleep: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
@@ -53,8 +48,6 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         self.stateStore = stateStore
         self.widgetReloader = widgetReloader
         self.soundEffects = soundEffects
-        self.marqueeSettleDelay = marqueeSettleDelay
-        self.marqueeSettleSleep = marqueeSettleSleep
         self.now = now
         self.state = RadioPlayerService.launchState(
             initialState: initialState,
@@ -84,7 +77,6 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
     deinit {
         metadataTask?.cancel()
-        marqueeSettleTask?.cancel()
     }
 
     /// How long to wait before re-fetching live metadata: until
@@ -148,8 +140,12 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         if state.currentStation == station, state.isPlaying {
             return try await togglePlayback()
         }
-        marqueeSettleTask?.cancel()
-        marqueeSettleTask = nil
+        if state.isConnecting {
+            soundEffects.stopTuningLoop(playLock: false)
+        }
+        if station.isLive {
+            soundEffects.stopDialTurn()
+        }
         pendingStation = station
         bumpPlaybackGeneration()
 
@@ -160,7 +156,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             currentStation: station,
             isPlaying: true,
             statusText: "Connecting \(station.displayName)",
-            lastError: nil
+            lastError: nil,
+            dialTo: station.isLive ? nil : station
         )
         soundEffects.startTuningLoop()
 
@@ -182,6 +179,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             // Bump before pausing so callbacks the engine emits from here on
             // belong to the paused generation.
             bumpPlaybackGeneration()
+            pendingStation = nil
+            soundEffects.stopDialTurn()
             soundEffects.stopTuningLoop(playLock: false)
             engine.pause()
 
@@ -189,33 +188,13 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 currentStation: state.currentStation,
                 isPlaying: false,
                 statusText: "Paused",
-                lastError: nil,
-                deferMarquee: true
+                lastError: nil
             )
-            scheduleMarqueeSettle()
             return state
         }
 
         let station = state.currentStation ?? .nts1
         return try await play(station: station)
-    }
-
-    private func scheduleMarqueeSettle() {
-        marqueeSettleTask?.cancel()
-        marqueeSettleTask = Task { [weak self, marqueeSettleDelay, marqueeSettleSleep] in
-            do {
-                try await marqueeSettleSleep(marqueeSettleDelay)
-                try Task.checkCancellation()
-            } catch {
-                return
-            }
-            guard let self, !self.state.isPlaying, self.state.deferMarquee else { return }
-            var settled = self.state
-            settled.deferMarquee = false
-            settled.updatedAt = .now
-            self.apply(settled)
-            self.marqueeSettleTask = nil
-        }
     }
 
     /// Steps the host player's volume from the widget thumbwheel.
@@ -243,6 +222,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         case .idle:
             return
         case .connecting:
+            guard state.isPlaying, !state.isConnecting else { return }
             let station = pendingStation ?? state.currentStation
             soundEffects.startTuningLoop()
             applyWithMetadata(
@@ -252,6 +232,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 lastError: nil
             )
         case .playing:
+            guard state.isConnecting else { return }
             let station = pendingStation ?? state.currentStation
             soundEffects.stopTuningLoop(playLock: true)
             applyWithMetadata(
@@ -261,41 +242,39 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 lastError: nil
             )
         case .paused:
+            guard state.isPlaying else { return }
+            pendingStation = nil
+            soundEffects.stopDialTurn()
             soundEffects.stopTuningLoop(playLock: false)
-            if !state.isPlaying, (state.lastError ?? "").isEmpty == false {
-                return
-            }
 
             applyWithMetadata(
                 currentStation: state.currentStation,
                 isPlaying: false,
                 statusText: "Paused",
-                lastError: nil,
-                deferMarquee: state.deferMarquee
+                lastError: nil
             )
         case .failed(let message):
-            soundEffects.stopTuningLoop(playLock: false)
             bumpPlaybackGeneration()
-            applyWithMetadata(
-                currentStation: state.currentStation,
-                isPlaying: false,
-                statusText: "Unavailable",
-                lastError: message
-            )
+            failPlayback(message)
         }
+    }
+
+    private func failPlayback(_ message: String) {
+        pendingStation = nil
+        soundEffects.stopDialTurn()
+        soundEffects.stopTuningLoop(playLock: false)
+        applyWithMetadata(
+            currentStation: state.currentStation,
+            isPlaying: false,
+            statusText: "Unavailable",
+            lastError: message
+        )
     }
 
     private func transitionToError(_ error: Error) -> SharedPlayerState {
         logger.error("transitionToError message=\(error.localizedDescription, privacy: .public)")
         bumpPlaybackGeneration()
-        soundEffects.stopTuningLoop(playLock: false)
-
-        applyWithMetadata(
-            currentStation: state.currentStation,
-            isPlaying: false,
-            statusText: "Unavailable",
-            lastError: error.localizedDescription
-        )
+        failPlayback(error.localizedDescription)
         return state
     }
 
@@ -333,6 +312,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             && lhs.nts1NextStart == rhs.nts1NextStart
             && lhs.nts2NextStart == rhs.nts2NextStart
             && lhs.dialedMixtape == rhs.dialedMixtape
+            && lhs.dialStepOffset == rhs.dialStepOffset
+            && lhs.lastDialTurnSteps == rhs.lastDialTurnSteps
             && lhs.metadataUpdatedAt == rhs.metadataUpdatedAt
             // Exact: volumes are snapped to hundredths, so any difference is a
             // real change. A tolerance here once swallowed 0.99995 -> 1.0.
@@ -344,17 +325,23 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         isPlaying: Bool,
         statusText: String,
         lastError: String?,
-        deferMarquee: Bool = false
+        dialTo mixtape: Station? = nil
     ) {
         var newState = state
         newState.currentStation = currentStation
         newState.isPlaying = isPlaying
-        newState.deferMarquee = deferMarquee
+        newState.deferMarquee = false
         newState.statusText = statusText
         newState.lastError = lastError
         newState.updatedAt = .now
-        if let currentStation, !currentStation.isLive {
-            newState.dialedMixtape = currentStation
+        if let mixtape {
+            let delta = Station.shortestDialDelta(from: state.dialPosition, to: mixtape.dialPosition)
+            newState.dialedMixtape = mixtape
+            if delta != 0 {
+                newState.dialStepOffset += delta
+                newState.lastDialTurnSteps = abs(delta)
+                soundEffects.playDialTurn(steps: abs(delta))
+            }
         }
         apply(newState)
     }
