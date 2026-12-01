@@ -124,8 +124,11 @@ default_scratch_dir() {
 }
 
 # Print the canonical scratch path, or exit non-zero if deleting it could reach
-# anything but disposable scratch. Symlinks (/tmp -> /private/tmp) and missing
-# leaves resolve through the nearest existing ancestor.
+# anything but disposable scratch. `..` components are refused outright, so the
+# filesystem and lexical destinations always agree. Only the system aliases
+# leading to a temp root (/tmp, /var) may be symlinks; any symlink at or below a
+# temp root is refused. Missing leaves resolve through the nearest existing
+# ancestor.
 canonical_scratch_dir() {
   local repo="$1"
   local scratch="$2"
@@ -135,31 +138,53 @@ canonical_scratch_dir() {
 import os, sys
 scratch_arg, repo_arg, out_arg, home_arg, tmpdir_arg = sys.argv[1:]
 
-def canonical(path):
-    return os.path.realpath(os.path.abspath(path))
+def refuse(reason):
+    sys.exit(f"error: refusing scratch-dir {scratch_arg}: {reason}")
 
 def contains(parent, child):
     return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
 
-scratch = canonical(scratch_arg)
+if ".." in scratch_arg.split(os.sep):
+    refuse("it contains a '..' component")
 
-def refuse(reason):
-    sys.exit(f"error: refusing scratch-dir {scratch_arg} ({scratch}): {reason}")
-
-repo = canonical(repo_arg)
-temp_roots = {canonical("/tmp"), canonical("/private/tmp")}
+scratch = os.path.realpath(scratch_arg)
+repo = os.path.realpath(repo_arg)
+out = os.path.realpath(out_arg) if out_arg else None
+temp_roots = {os.path.realpath("/tmp"), os.path.realpath("/private/tmp")}
 if tmpdir_arg:
-    temp_roots.add(canonical(tmpdir_arg))
-if scratch in {"/", canonical(home_arg), repo, "/tmp", "/private/tmp"} | temp_roots:
-    refuse("it is /, HOME, a temp root, or the repository")
+    temp_roots.add(os.path.realpath(tmpdir_arg))
+
+def inside_temp(path):
+    return any(path.startswith(root + os.sep) for root in temp_roots)
+
+# Walk every component left to right, resolving each prefix through the
+# filesystem exactly as the kernel will.
+prefix = "" if os.path.isabs(scratch_arg) else os.getcwd()
+for part in scratch_arg.split(os.sep):
+    if part in ("", "."):
+        continue
+    prefix = os.path.join(prefix or os.sep, part)
+    if not os.path.islink(prefix):
+        continue
+    target = os.path.realpath(prefix)
+    leads_to_temp = any(contains(target, root) for root in temp_roots)
+    parent = os.path.realpath(os.path.dirname(prefix))
+    if not leads_to_temp or parent in temp_roots or inside_temp(parent):
+        refuse(f"symlink {prefix} -> {target} is not a system alias of a temp root")
+    for label, guarded in (("repository", repo), ("out-dir", out)):
+        if guarded and contains(guarded, target):
+            refuse(f"symlink {prefix} -> {target} resolves inside the {label} {guarded}")
+
+if scratch in {"/", os.path.realpath(home_arg), repo, "/tmp", "/private/tmp"} | temp_roots:
+    refuse(f"{scratch} is /, HOME, a temp root, or the repository")
 if contains(repo, scratch):
-    refuse(f"it is inside the repository checkout {repo}")
+    refuse(f"{scratch} is inside the repository checkout {repo}")
 if contains(scratch, repo):
-    refuse(f"it contains the repository checkout {repo}")
-if out_arg and contains(scratch, canonical(out_arg)):
-    refuse(f"it contains the evidence out-dir {canonical(out_arg)}")
-if not any(scratch.startswith(root + os.sep) for root in temp_roots):
-    refuse(f"it is not strictly inside {' or '.join(sorted(temp_roots))}")
+    refuse(f"{scratch} contains the repository checkout {repo}")
+if out and (contains(scratch, out) or contains(out, scratch)):
+    refuse(f"{scratch} overlaps the evidence out-dir {out}")
+if not inside_temp(scratch):
+    refuse(f"{scratch} is not strictly inside {' or '.join(sorted(temp_roots))}")
 print(scratch)
 PY
 }
@@ -306,7 +331,7 @@ cmd_doctor() {
 cmd_build_preview() {
   local repo="$1"
   local scratch="$2"
-  canonical_scratch_dir "$repo" "$scratch" >/dev/null || exit 1
+  scratch="$(canonical_scratch_dir "$repo" "$scratch")" || exit 1
   mkdir -p "$scratch"
 
   local bin="$scratch/render-preview"
@@ -331,7 +356,7 @@ cmd_render() {
   local out_dir="$2"
   local scratch="$3"
   assert_outside_repo "out-dir" "$repo" "$out_dir"
-  canonical_scratch_dir "$repo" "$scratch" "$out_dir" >/dev/null || exit 1
+  scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
 
   local layout expected_previews
   layout="$(preview_layout "$repo")"
@@ -392,7 +417,7 @@ cmd_test() {
   shift 3
 
   assert_outside_repo "out-dir" "$repo" "$out_dir"
-  canonical_scratch_dir "$repo" "$scratch" "$out_dir" >/dev/null || exit 1
+  scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
   mkdir -p "$out_dir" "$scratch"
 
   # Hosted tests launch the host app; without the guard it would start the
@@ -533,7 +558,7 @@ main() {
       [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"
       [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
       assert_outside_repo "out-dir" "$repo" "$out_dir"
-      canonical_scratch_dir "$repo" "$scratch_dir" "$out_dir" >/dev/null || exit 1
+      scratch_dir="$(canonical_scratch_dir "$repo" "$scratch_dir" "$out_dir")" || exit 1
       mkdir -p "$out_dir" "$scratch_dir"
       trap 'cleanup_scratch "$repo" "$scratch_dir" "$out_dir"' EXIT
 

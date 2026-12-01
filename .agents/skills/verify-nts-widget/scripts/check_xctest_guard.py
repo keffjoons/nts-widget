@@ -4,7 +4,9 @@
 The guard must be live code: an `if ProcessInfo.processInfo.environment[
 "XCTestConfigurationFilePath"] != nil { ... return }` at the top level of
 `init()`, outside any `#if` block, and before the first host service is
-touched. Comments and string literals cannot satisfy the check.
+touched. The `return` must run whenever the guard does: it may not sit inside a
+nested block or an `#if` region of the guard body. Comments and string literals
+cannot satisfy the check.
 """
 
 import re
@@ -120,6 +122,32 @@ def matching_brace(masked, open_index):
     raise ValueError(f"unbalanced '{{' at offset {open_index}")
 
 
+def has_unconditional_return(block):
+    """True if `block` has a `return` statement that always runs.
+
+    The `return` must sit at the block's own brace depth (not inside a nested
+    `if`, `guard`, loop, `switch`, `do`, or closure), outside every `#if`
+    region, and must start its own statement.
+    """
+    depth = conditional = 0
+    for line in block.split("\n"):
+        directive = re.match(r"\s*#(if|elseif|else|endif)\b", line)
+        if directive:
+            conditional += {"if": 1, "endif": -1}.get(directive.group(1), 0)
+            continue
+        statement_start = True
+        for token in re.finditer(r"[{};]|\breturn\b|\S", line):
+            text = token.group(0)
+            if text == "return" and statement_start and depth == 0 and conditional == 0:
+                return True
+            if text == "{":
+                depth += 1
+            elif text == "}":
+                depth -= 1
+            statement_start = text in ";{}"
+    return False
+
+
 def find_problem(text):
     source = SwiftSource(text)
     code, masked = source.code, source.masked
@@ -145,8 +173,7 @@ def find_problem(text):
         ):
             continue  # inside conditional compilation
         block_end = matching_brace(masked, guard.end() - 1)
-        block = masked[guard.end() : block_end]
-        if re.search(r"\breturn\b", block):
+        if has_unconditional_return(masked[guard.end() : block_end]):
             return None
     where = f"before {service.group(0)}" if service else "in init()"
     return f"no live XCTestConfigurationFilePath early-return guard {where}"

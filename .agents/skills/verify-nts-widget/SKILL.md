@@ -82,7 +82,7 @@ Run a single test class or method with `--only` (repeatable):
 	--only NTSWidgetHostTests/RadioPlayerServiceTests
 ```
 
-`test` refuses to start unless `NTSWidgetHostApp.init()` begins with a live `if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { ... return }` guard ahead of any host service. `scripts/check_xctest_guard.py` strips Swift comments and string literals first, so a commented-out, nested, `#if`-wrapped, or late guard fails. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
+`test` refuses to start unless `NTSWidgetHostApp.init()` begins with a live `if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { ... return }` guard ahead of any host service. `scripts/check_xctest_guard.py` strips Swift comments and string literals first, so a commented-out, nested, `#if`-wrapped, or late guard fails. The `return` itself must be unconditional: one inside a nested `if`, `guard`, loop, `switch`, `do`, closure, or `#if` region of the guard body fails. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
 
 Build and run the renderer for the current checkout:
 
@@ -147,7 +147,7 @@ Remove only the disposable scratch directory (`DerivedData` and the compiled `re
 	--out-dir "$OUT_DIR"
 ```
 
-The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. Every subcommand canonicalizes `--scratch-dir` (resolving symlinks such as `/tmp` and missing leaves) before use. It refuses `/`, `$HOME`, `/tmp`, `/private/tmp`, `$TMPDIR`, the repository, anything inside or containing the repository, anything containing `--out-dir`, and anything not strictly inside `/private/tmp` or `$TMPDIR`. It exits non-zero before calling `rm`. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
+The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. Every subcommand canonicalizes `--scratch-dir` (resolving symlinks such as `/tmp` and missing leaves) and uses only the canonical path afterwards. It refuses any `..` component, any symlink component other than a system alias leading to a temp root (such as `/tmp` or `/var`), `/`, `$HOME`, `/tmp`, `/private/tmp`, `$TMPDIR`, the repository, anything inside or containing the repository, anything inside or containing `--out-dir`, and anything not strictly inside `/private/tmp` or `$TMPDIR`. It exits non-zero before calling `rm`. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
 
 After cleanup, verify that `$OUT_DIR/xcodebuild-test.log`, `$OUT_DIR/test-results.xcresult`, and `$OUT_DIR/previews/manifest.txt` still exist on disk.
 
