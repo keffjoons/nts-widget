@@ -1,7 +1,9 @@
 """Regenerate the host's hardware cues with ElevenLabs and macOS audio tools."""
 
+import argparse
 from array import array
 from dataclasses import dataclass
+import fcntl
 from hashlib import sha256
 from http.client import HTTPSConnection, HTTPException
 import json
@@ -31,6 +33,7 @@ class Cue:
     mastered_seconds: float
     fade_ms: int = 16
     target_rms_dbfs: float = -22.0
+    peak_limit_ms: float | None = 22.0
 
 
 CUES = (
@@ -68,7 +71,7 @@ CUES = (
         "One delicate precision microswitch tap recessed in anodized aluminum. "
         "A tiny focused, crisp fingertip tick, close mic, dry and short. No double "
         "click, beep, voices, room noise or music.",
-        0.5, 0.70, 0.12, target_rms_dbfs=-25.0,
+        0.5, 0.70, 0.12, target_rms_dbfs=-25.0, peak_limit_ms=20.0,
     ),
     Cue(
         "tuner_lock",
@@ -76,7 +79,7 @@ CUES = (
         "of a second: immediate soft filtered micro-swoosh, then a tiny clean warm "
         "lock-in blip and quick soft decay. Gentle, smooth, no harsh static, "
         "no clicking, voices, music or room ambience.",
-        0.7, 0.68, 0.30, fade_ms=20, target_rms_dbfs=-25.0,
+        0.7, 0.68, 0.30, fade_ms=20, target_rms_dbfs=-25.0, peak_limit_ms=None,
     ),
 )
 
@@ -88,11 +91,13 @@ def api_key() -> str:
 
     dotenv = Path.home() / ".env"
     if dotenv.is_file():
-        match = re.search(
-            r"ELEVENLABS[A-Z_]*\s*[:=]\s*([^\s\n\r]+)", dotenv.read_text()
-        )
-        if match:
-            return match[1].strip("\"'")
+        contents = dotenv.read_text()
+        for name in ("ELEVENLABS_API_KEY", r"ELEVENLABS[A-Z_]*"):
+            pattern = rf"^[ \t]*(?:export[ \t]+)?{name}[ \t]*[:=][ \t]*(\S+)"
+            for match in re.finditer(pattern, contents, re.MULTILINE):
+                key = match[1].strip("\"'")
+                if key:
+                    return key
     return ""
 
 
@@ -136,8 +141,8 @@ def decode(source: Path, *filters: str) -> array:
 
 
 def onset_sample(samples: array) -> int:
-    # Measure the first 1 ms RMS window within 28 dB of the strongest
-    # window. This ignores low-level MP3 pre-echo and background noise.
+    # Measure the first 1 ms RMS window within 16 dB of the strongest
+    # window. A quiet lead-in can precede the actual mechanical transient.
     window = SAMPLE_RATE // 1000
     energy = [
         sum(sample * sample for sample in samples[start:start + window])
@@ -146,7 +151,7 @@ def onset_sample(samples: array) -> int:
     strongest = max(energy, default=0)
     if strongest < window * 1e-6:
         raise ValueError("audio is silent")
-    threshold = strongest * 10 ** (-28 / 10)
+    threshold = strongest * 10 ** (-16 / 10)
     return next(index * window for index, value in enumerate(energy) if value >= threshold)
 
 
@@ -218,12 +223,16 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
         peak_db, rms_db = levels(decoded)
 
     onset_ms = onset_sample(decoded) * 1000 / SAMPLE_RATE
+    peak_sample = max(range(len(decoded)), key=lambda index: abs(decoded[index]))
+    peak_ms = peak_sample * 1000 / SAMPLE_RATE
     duration = len(decoded) / SAMPLE_RATE
     if (onset_ms >= 10 or peak_db > -1.5 or rms_db < -35
-            or abs(duration - cue.mastered_seconds) > 0.002):
+            or abs(duration - cue.mastered_seconds) > 0.002
+            or (cue.peak_limit_ms is not None and peak_ms >= cue.peak_limit_ms)):
         raise ValueError(
             f"master outside limits: duration={duration:.4f} s, "
-            f"onset={onset_ms:.1f} ms, peak={peak_db:.2f} dBFS, RMS={rms_db:.2f} dBFS"
+            f"onset={onset_ms:.1f} ms, peak={peak_db:.2f} dBFS at {peak_ms:.2f} ms, "
+            f"RMS={rms_db:.2f} dBFS"
         )
 
     data = caf_path.read_bytes()
@@ -235,13 +244,67 @@ def master(cue: Cue, raw: Path, scratch: Path) -> dict:
         "mastered_duration_seconds": round(duration, 6),
         "onset_ms": round(onset_ms, 2),
         "peak_dbfs": round(peak_db, 2),
+        "peak_ms": round(peak_ms, 3),
         "rms_dbfs": round(rms_db, 2),
         "bytes": len(data),
         "sha256": sha256(data).hexdigest(),
     }
 
 
+def regenerate(key: str, only: str | None) -> int:
+    source = "elevenlabs-api"
+    manifest = {"source": source, "clips": []}
+    if only is not None:
+        try:
+            manifest = json.loads((OUTPUT / "manifest.json").read_text())
+            names = sorted(clip["file"] for clip in manifest["clips"])
+            if manifest["source"] != source or names != sorted(f"{cue.name}.caf" for cue in CUES):
+                raise ValueError("unexpected manifest source or cue list")
+        except (OSError, TypeError, KeyError, ValueError):
+            print("--only requires the existing six-cue ElevenLabs manifest.", file=sys.stderr)
+            return 1
+
+    cues = [cue for cue in CUES if only is None or cue.name == only]
+    # Finish and verify all selected cues before replacing any bundled file.
+    with TemporaryDirectory(prefix=".sfx-", dir=OUTPUT.parent) as directory:
+        scratch = Path(directory)
+        raw = scratch / "source.mp3"
+        clips = {}
+        for cue in cues:
+            try:
+                raw.write_bytes(generate(cue, key))
+                clip = master(cue, raw, scratch)
+            except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+                print(f"{cue.name}: {error}", file=sys.stderr)
+                return 1
+            clips[clip["file"]] = clip
+            print(
+                f"{clip['file']}: {clip['mastered_duration_seconds']:.4f} s, "
+                f"onset {clip['onset_ms']:.1f} ms, peak {clip['peak_dbfs']:.2f} dBFS "
+                f"at {clip['peak_ms']:.2f} ms, "
+                f"RMS {clip['rms_dbfs']:.2f} dBFS, {clip['bytes']} bytes",
+                flush=True,
+            )
+
+        if only is None:
+            manifest["clips"] = list(clips.values())
+        else:
+            manifest["clips"] = [clips.get(clip["file"], clip) for clip in manifest["clips"]]
+        staged_manifest = scratch / "manifest.json"
+        staged_manifest.write_text(json.dumps(manifest, indent=2) + "\n")
+        OUTPUT.mkdir(exist_ok=True)
+        for name in clips:
+            (scratch / name).replace(OUTPUT / name)
+        staged_manifest.replace(OUTPUT / staged_manifest.name)
+    return 0
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", choices=[cue.name for cue in CUES],
+                        help="Replace one cue in the existing pack.")
+    args = parser.parse_args()
+
     key = api_key()
     if not key:
         print("Set ELEVENLABS_API_KEY in the environment or ~/.env.", file=sys.stderr)
@@ -251,35 +314,13 @@ def main() -> int:
             print(f"Required audio tool is unavailable: {tool}", file=sys.stderr)
             return 1
 
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    # Stage the full pack on the same volume before replacing any bundled file.
-    with TemporaryDirectory(prefix=".sfx-", dir=OUTPUT.parent) as directory:
-        scratch = Path(directory)
-        raw = scratch / "source.mp3"
-        clips = []
-        for cue in CUES:
-            try:
-                raw.write_bytes(generate(cue, key))
-                clip = master(cue, raw, scratch)
-            except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as error:
-                print(f"{cue.name}: {error}", file=sys.stderr)
-                return 1
-            clips.append(clip)
-            print(
-                f"{clip['file']}: {clip['mastered_duration_seconds']:.4f} s, "
-                f"onset {clip['onset_ms']:.1f} ms, peak {clip['peak_dbfs']:.2f} dBFS, "
-                f"RMS {clip['rms_dbfs']:.2f} dBFS, {clip['bytes']} bytes",
-                flush=True,
-            )
-
-        manifest = scratch / "manifest.json"
-        manifest.write_text(json.dumps({"source": "elevenlabs-api", "clips": clips}, indent=2) + "\n")
-        OUTPUT.mkdir(exist_ok=True)
-        for clip in clips:
-            name = clip["file"]
-            (scratch / name).replace(OUTPUT / name)
-        manifest.replace(OUTPUT / manifest.name)
-    return 0
+    # Serialize manifest updates without adding a file to the resource folder.
+    directory_fd = os.open(OUTPUT.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        return regenerate(key, args.only)
+    finally:
+        os.close(directory_fd)
 
 
 if __name__ == "__main__":

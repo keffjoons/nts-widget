@@ -56,10 +56,11 @@
       "prompt_influence": 0.7,
       "mastered_duration_seconds": 0.12,
       "onset_ms": 2.0,
-      "peak_dbfs": -3.46,
-      "rms_dbfs": -24.96,
+      "peak_dbfs": -2.0,
+      "peak_ms": 4.771,
+      "rms_dbfs": -26.83,
       "bytes": 7190,
-      "sha256": "01c744b51b0b02065bce93ab3d097e4510ff3fcb393d28c1846a9e7b7150c8d5"
+      "sha256": "c3eabe92687188acca33a4f02e983e8bb762062f32c105eee916fee9f5432c87"
     },
     {
       "file": "tuner_lock.caf",
