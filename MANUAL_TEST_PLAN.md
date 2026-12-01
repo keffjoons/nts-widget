@@ -40,7 +40,8 @@ installed widget can show.
    a red cue dot above NTS 2 with a bone cue dot, each with its live show
    title or a `Live radio` fallback. Neither row carries a
    number badge, and no mixtape name appears in the readout, even while a
-   mixtape plays.
+   mixtape plays. The two rows have equal height and share one recessed
+   background without a divider.
 4. Confirm each title sits above its optional detail and the text is vertically
    centered beside the cue dot. Check that a long title ends in an ellipsis
    and uses up to two lines when there is no detail. During station switches,
@@ -52,7 +53,10 @@ Run each in both medium and large.
 
 1. Tap the red NTS 1 button: NTS 1 starts, its LED lights. Tap the bone NTS 2
    button: switches to NTS 2.
-2. Tap the dial cap: pauses (LED off). Tap again: resumes the same source.
+2. Tap the dial cap while a live channel is playing or paused, or while idle.
+   The dialed mixtape starts with the pointer in place and no dial detents.
+   Tap again to pause the mixtape, then tap again to resume it. The LED and
+   mixtape glyph glow should switch together as soon as the widget updates.
 3. Tap each of the 16 mixtape glyphs: that mixtape plays, the pointer moves to
    it, the glyph is bright with a glow, and the mixtape LED lights. Pause and
    confirm the glow and LED go off while the pointer stays.

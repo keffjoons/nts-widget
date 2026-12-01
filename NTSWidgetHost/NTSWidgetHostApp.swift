@@ -142,6 +142,19 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
                     logger.error("toggle failed error=\(error.localizedDescription, privacy: .public)")
                 }
             }
+        case .toggleMixtape:
+            let current = currentState()
+            let mixtape = current.dialedMixtape.isLive ? .poolside : current.dialedMixtape
+            let isMixtapePlaying = current.isPlaying && current.currentStation == mixtape
+            soundEffects.play(isMixtapePlaying ? .capPause : .capPlay)
+            logger.log("widget link toggleMixtape station=\(mixtape.rawValue, privacy: .public)")
+            return Task { @MainActor in
+                do {
+                    _ = try await controller.play(station: mixtape)
+                } catch {
+                    logger.error("toggleMixtape failed error=\(error.localizedDescription, privacy: .public)")
+                }
+            }
         case .airplay:
             soundEffects.play(.airplayClick)
             logger.log("widget link airplay")

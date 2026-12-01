@@ -80,6 +80,51 @@ final class RadioPlayerServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testPlayingAndPausingTheDialedMixtapeKeepsTheDialStill() async throws {
+        var initial = SharedPlayerState.idle()
+        initial.dialedMixtape = .islandTime
+        initial.dialStepOffset = initial.dialPosition + Station.mixtapes.count
+        let engine = MockRadioPlaybackEngine()
+        let store = InMemorySharedPlayerStateStore(initialState: initial)
+        let sounds = RecordingSounds()
+        let sut = RadioPlayerService(
+            engine: engine,
+            stateStore: store,
+            widgetReloader: MockWidgetReloader(),
+            metadataService: Self.offlineMetadata,
+            soundEffects: sounds
+        )
+
+        _ = try await sut.play(station: .nts1)
+        await simulateAndDrain(engine, .playing)
+        let live = sut.currentState()
+        XCTAssertEqual(live.currentStation, .nts1)
+        XCTAssertTrue(live.isPlaying)
+        XCTAssertEqual(live.dialStepOffset, initial.dialStepOffset)
+        let liveSoundCount = sounds.events.count
+
+        _ = try await sut.play(station: live.dialedMixtape)
+        await simulateAndDrain(engine, .playing)
+        let mixtape = sut.currentState()
+        XCTAssertEqual(mixtape.currentStation, initial.dialedMixtape)
+        XCTAssertTrue(mixtape.isPlaying)
+        XCTAssertEqual(mixtape.dialStepOffset, live.dialStepOffset)
+        XCTAssertEqual(engine.loadedURLs, [Station.nts1.streamURL, initial.dialedMixtape.streamURL])
+        XCTAssertEqual(engine.pauseCallCount, 0)
+
+        let paused = try await sut.play(station: mixtape.dialedMixtape)
+        XCTAssertEqual(paused.currentStation, initial.dialedMixtape)
+        XCTAssertFalse(paused.isPlaying)
+        XCTAssertEqual(paused.dialStepOffset, live.dialStepOffset)
+        XCTAssertEqual(store.load().dialStepOffset, live.dialStepOffset)
+        XCTAssertEqual(engine.playCallCount, 2)
+        XCTAssertEqual(engine.pauseCallCount, 1)
+        XCTAssertEqual(Array(sounds.events.dropFirst(liveSoundCount)), [
+            .start, .stop(playLock: true), .stopDial, .stop(playLock: false),
+        ])
+    }
+
+    @MainActor
     func testPlayingToPaused() async throws {
         let engine = MockRadioPlaybackEngine()
         let store = InMemorySharedPlayerStateStore(initialState: .idle())
