@@ -69,10 +69,17 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "WidgetActionURLHandler")
     private let controller: @MainActor () -> PlaybackControlling
     private let presentAirPlay: @MainActor () -> Void
+    private let soundEffects: SoundEffectPlaying
+    private let currentState: @MainActor () -> SharedPlayerState
+    private let scheduleTunerLock: @MainActor (DispatchWorkItem) -> Void
+    private var pendingTunerLock: DispatchWorkItem?
 
     /// Used by `NSApplicationDelegateAdaptor`: drives the host-owned player.
     override init() {
         controller = { RadioPlayerService.shared }
+        soundEffects = HardwareSoundEffects.shared
+        currentState = { RadioPlayerService.shared.state }
+        scheduleTunerLock = Self.enqueueTunerLock
         #if canImport(AVKit)
         let presenter = AirPlayRoutePickerPresenter.shared
         presentAirPlay = {
@@ -89,11 +96,21 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
 
     init(
         controller: @escaping @MainActor () -> PlaybackControlling,
-        presentAirPlay: @escaping @MainActor () -> Void = {}
+        presentAirPlay: @escaping @MainActor () -> Void = {},
+        soundEffects: SoundEffectPlaying = NoopSoundEffects(),
+        currentState: @escaping @MainActor () -> SharedPlayerState = { .idle() },
+        scheduleTunerLock: @escaping @MainActor (DispatchWorkItem) -> Void = WidgetActionURLHandler.enqueueTunerLock
     ) {
         self.controller = controller
         self.presentAirPlay = presentAirPlay
+        self.soundEffects = soundEffects
+        self.currentState = currentState
+        self.scheduleTunerLock = scheduleTunerLock
         super.init()
+    }
+
+    private nonisolated static func enqueueTunerLock(_ work: DispatchWorkItem) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(35), execute: work)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -114,6 +131,16 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
 
         switch action {
         case .play(let station):
+            let current = currentState()
+            soundEffects.play(station.isLive ? .channelPress : .dialDetent)
+            pendingTunerLock?.cancel()
+            if current.currentStation == station && current.isPlaying {
+                pendingTunerLock = nil
+            } else {
+                let lock = DispatchWorkItem { [soundEffects] in soundEffects.play(.tunerLock) }
+                pendingTunerLock = lock
+                scheduleTunerLock(lock)
+            }
             logger.log("widget link play station=\(station.rawValue, privacy: .public)")
             return Task { @MainActor in
                 do {
@@ -123,6 +150,12 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
                 }
             }
         case .toggle:
+            let isPlaying = currentState().isPlaying
+            soundEffects.play(isPlaying ? .capPause : .capPlay)
+            if isPlaying {
+                pendingTunerLock?.cancel()
+                pendingTunerLock = nil
+            }
             logger.log("widget link toggle")
             return Task { @MainActor in
                 do {
@@ -132,11 +165,13 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
                 }
             }
         case .airplay:
+            soundEffects.play(.airplayClick)
             logger.log("widget link airplay")
             return Task { @MainActor in
                 self.presentAirPlay()
             }
         case .adjustVolume(let direction):
+            soundEffects.play(.dialDetent)
             logger.log("widget link volume delta=\(direction.rawValue, privacy: .public)")
             return Task { @MainActor in
                 _ = await controller.adjustVolume(delta: direction.delta)

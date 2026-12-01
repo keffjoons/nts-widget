@@ -55,6 +55,9 @@
 		A1B2C3D4E5F6000000000B71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000B0 /* Assets.xcassets */; };
 		A1B2C3D4E5F6000000000B72 /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000B1 /* Fonts */; };
 		A1B2C3D4E5F6000000000B73 /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000B1 /* Fonts */; };
+		A1B2C3D4E5F6000000000B74 /* SFX in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000B2 /* SFX */; };
+		A1B2C3D4E5F6000000000B75 /* HardwareSoundEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000007A /* HardwareSoundEffects.swift */; };
+		A1B2C3D4E5F6000000000B76 /* HardwareSoundEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60000000000A7 /* HardwareSoundEffectsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -90,10 +93,12 @@
 
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F60000000000B1 /* Fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fonts; sourceTree = "<group>"; };
+		A1B2C3D4E5F60000000000B2 /* SFX */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SFX; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000050 /* NTSWidgetHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NTSWidgetHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000051 /* NTSWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NTSWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000052 /* NTSWidgetHostTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NTSWidgetHostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F6000000000070 /* NTSWidgetHostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NTSWidgetHostApp.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F600000000007A /* HardwareSoundEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareSoundEffects.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000071 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000072 /* RadioPlayerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadioPlayerService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000073 /* AVPlayerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVPlayerEngine.swift; sourceTree = "<group>"; };
@@ -124,6 +129,7 @@
 		A1B2C3D4E5F60000000000A4 /* SharedPlayerStateFileStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPlayerStateFileStoreTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000A5 /* HTMLEntityDecodingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTMLEntityDecodingTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000A6 /* FirstLineCenterAlignmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstLineCenterAlignmentTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60000000000A7 /* HardwareSoundEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareSoundEffectsTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60000000000B0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -179,6 +185,8 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000000070 /* NTSWidgetHostApp.swift */,
+				A1B2C3D4E5F600000000007A /* HardwareSoundEffects.swift */,
+				A1B2C3D4E5F60000000000B2 /* SFX */,
 				A1B2C3D4E5F6000000000071 /* ContentView.swift */,
 				A1B2C3D4E5F6000000000072 /* RadioPlayerService.swift */,
 				A1B2C3D4E5F6000000000073 /* AVPlayerEngine.swift */,
@@ -226,6 +234,7 @@
 				A1B2C3D4E5F60000000000A0 /* StationTests.swift */,
 				A1B2C3D4E5F60000000000A1 /* RadioPlayerServiceTests.swift */,
 				A1B2C3D4E5F60000000000A2 /* IntentTests.swift */,
+				A1B2C3D4E5F60000000000A7 /* HardwareSoundEffectsTests.swift */,
 				A1B2C3D4E5F60000000000A3 /* TestDoubles.swift */,
 				A1B2C3D4E5F60000000000A4 /* SharedPlayerStateFileStoreTests.swift */,
 				A1B2C3D4E5F60000000000A5 /* HTMLEntityDecodingTests.swift */,
@@ -350,6 +359,7 @@
 			files = (
 				A1B2C3D4E5F6000000000B70 /* Assets.xcassets in Resources */,
 				A1B2C3D4E5F6000000000B72 /* Fonts in Resources */,
+				A1B2C3D4E5F6000000000B74 /* SFX in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -377,6 +387,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D4E5F6000000000B01 /* NTSWidgetHostApp.swift in Sources */,
+				A1B2C3D4E5F6000000000B75 /* HardwareSoundEffects.swift in Sources */,
 				A1B2C3D4E5F6000000000B02 /* ContentView.swift in Sources */,
 				A1B2C3D4E5F6000000000B03 /* RadioPlayerService.swift in Sources */,
 				A1B2C3D4E5F6000000000B04 /* AVPlayerEngine.swift in Sources */,
@@ -429,6 +440,7 @@
 				A1B2C3D4E5F6000000000B41 /* StationTests.swift in Sources */,
 				A1B2C3D4E5F6000000000B42 /* RadioPlayerServiceTests.swift in Sources */,
 				A1B2C3D4E5F6000000000B43 /* IntentTests.swift in Sources */,
+				A1B2C3D4E5F6000000000B76 /* HardwareSoundEffectsTests.swift in Sources */,
 				A1B2C3D4E5F6000000000B44 /* TestDoubles.swift in Sources */,
 				A1B2C3D4E5F6000000000B45 /* SharedPlayerStateFileStoreTests.swift in Sources */,
 				A1B2C3D4E5F6000000000B46 /* HTMLEntityDecodingTests.swift in Sources */,
