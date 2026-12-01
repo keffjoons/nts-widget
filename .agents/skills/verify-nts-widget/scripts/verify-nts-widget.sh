@@ -16,18 +16,11 @@ SHARED_PREVIEW_SOURCES=(
   "Shared/WidgetAction.swift"
 )
 
-HARDWARE_PREVIEW_SOURCE="scripts/render-v2.swift"
+PREVIEW_RENDERER="scripts/render-v2.swift"
+HOST_APP_SOURCE="NTSWidgetHost/NTSWidgetHostApp.swift"
+XCTEST_GUARD_LOG="host services skipped for XCTest"
 
-EXPECTED_TUNER_PREVIEWS=(
-  "nts-widget-medium.png:676:296"
-  "nts-widget-large.png:676:708"
-  "nts-widget-medium-mixtape.png:676:296"
-  "nts-widget-large-mixtape.png:676:708"
-  "nts-widget-medium-paused.png:676:296"
-  "nts-widget-medium-unavailable.png:676:296"
-  "nts-widget-large-dots.png:676:708"
-)
-
+# Hardware faceplate with AirPlay output picker (PR #1).
 EXPECTED_HARDWARE_PREVIEWS=(
   "01-medium-nts1.png:676:296"
   "02-medium-mixtape.png:676:296"
@@ -37,15 +30,38 @@ EXPECTED_HARDWARE_PREVIEWS=(
   "06-medium-mixtape-paused.png:676:296"
 )
 
+# Simplified faceplate with the sliding live ticker (PR #3).
+EXPECTED_TICKER_PREVIEWS=(
+  "01-medium-nts1-ticker1.png:676:296"
+  "02-medium-nts1-ticker2.png:676:296"
+  "03-medium-mixtape-ticker1.png:676:296"
+  "04-medium-mixtape-ticker2.png:676:296"
+  "05-large-nts1-ticker1.png:676:708"
+  "06-large-nts1-ticker2.png:676:708"
+  "07-large-mixtape-ticker1.png:676:708"
+  "08-large-mixtape-ticker2.png:676:708"
+  "09-medium-mixtape-paused.png:676:296"
+  "10-medium-long-title.png:676:296"
+  "11-medium-missing-metadata.png:676:296"
+  "12-large-long-title.png:676:708"
+  "13-large-missing-metadata.png:676:708"
+  "14-medium-mixtape-long-name.png:676:296"
+  "15-large-mixtape-long-name.png:676:708"
+  "16-large-mixtape-paused.png:676:708"
+  "17-medium-mixtape-connecting.png:676:296"
+  "18-large-idle.png:676:708"
+)
+
 usage() {
   cat <<'EOF'
 Usage: verify-nts-widget.sh <command> [options]
 
 Commands:
   doctor         Read-only environment, repo, entitlement, and runtime check.
-  build-preview  Compile the renderer for the current widget layout into scratch dir.
+  build-preview  Compile scripts/render-v2.swift with Shared/ sources into scratch dir.
   test           Run xcodebuild unit tests with isolated DerivedData and persistent logs/xcresult.
-  render         Build and run the renderer, validate PNGs, write manifest.
+                 Refuses to run unless the host app skips its services under XCTest.
+  render         Build and run the renderer, validate the layout's exact PNG set, write manifest.
   run            Execute doctor, test, render, and scratch cleanup end to end.
   cleanup        Delete only the disposable scratch directory. Never deletes evidence.
 
@@ -132,13 +148,23 @@ cleanup_scratch() {
   fi
 }
 
-preview_source() {
-  local repo="$1"
-  if grep -qE '^[[:space:]]*var usesContainerShape: Bool[[:space:]]*=' "$repo/Shared/TunerChrome.swift"; then
-    printf '%s\n' "$HARDWARE_PREVIEW_SOURCE"
+# Identify the widget layout from the shared view, not from the renderer, so a
+# renderer that stops writing a fixture fails the manifest check.
+preview_layout() {
+  local chrome="$1/Shared/TunerChrome.swift"
+  if [[ ! -f "$chrome" ]]; then
+    echo "unknown"
+  elif grep -qE '^enum LiveTickerChannel[: ]' "$chrome"; then
+    echo "ticker"
+  elif grep -qE '^[[:space:]]*var usesContainerShape: Bool[[:space:]]*=' "$chrome"; then
+    echo "hardware"
   else
-    printf '%s\n' "scripts/render-preview.swift"
+    echo "unknown"
   fi
+}
+
+has_xctest_guard() {
+  grep -q 'environment\["XCTestConfigurationFilePath"\]' "$1/$HOST_APP_SOURCE" 2>/dev/null
 }
 
 cmd_doctor() {
@@ -163,10 +189,20 @@ cmd_doctor() {
     failures=$((failures + 1))
   fi
 
-  local renderer rel
-  renderer="$(preview_source "$repo")"
-  echo "preview_renderer: $renderer"
-  for rel in "NTSWidgetHost.xcodeproj" "$renderer" "${SHARED_PREVIEW_SOURCES[@]}"; do
+  local layout rel
+  layout="$(preview_layout "$repo")"
+  echo "preview_layout: $layout"
+  if [[ "$layout" == "unknown" ]]; then
+    echo "FAIL: unrecognized TunerWidgetView layout; add its PNG set to verify-nts-widget.sh" >&2
+    failures=$((failures + 1))
+  fi
+  if has_xctest_guard "$repo"; then
+    echo "xctest_host_guard: ok"
+  else
+    echo "FAIL: $HOST_APP_SOURCE does not skip host services under XCTest" >&2
+    failures=$((failures + 1))
+  fi
+  for rel in "NTSWidgetHost.xcodeproj" "$PREVIEW_RENDERER" "${SHARED_PREVIEW_SOURCES[@]}"; do
     if [[ ! -e "$repo/$rel" ]]; then
       echo "FAIL: missing required path $repo/$rel" >&2
       failures=$((failures + 1))
@@ -238,7 +274,6 @@ cmd_doctor() {
 cmd_build_preview() {
   local repo="$1"
   local scratch="$2"
-  local renderer="$3"
   assert_outside_repo "scratch-dir" "$repo" "$scratch"
   mkdir -p "$scratch"
 
@@ -247,10 +282,15 @@ cmd_build_preview() {
   for rel in "${SHARED_PREVIEW_SOURCES[@]}"; do
     sources+=("$repo/$rel")
   done
-  sources+=("$repo/$renderer")
+  sources+=("$repo/$PREVIEW_RENDERER")
 
-  echo "preview_renderer: $renderer"
-  DEVELOPER_DIR="$DEV_DIR" xcrun swiftc -parse-as-library "${sources[@]}" -o "$bin" || return
+  # Never leave an older binary behind for render to run after a failed compile.
+  rm -f "$bin"
+  echo "preview_renderer: $PREVIEW_RENDERER"
+  if ! DEVELOPER_DIR="$DEV_DIR" xcrun swiftc -parse-as-library "${sources[@]}" -o "$bin"; then
+    echo "error: $PREVIEW_RENDERER failed to compile against Shared/" >&2
+    return 1
+  fi
   echo "built_preview_binary: $bin"
 }
 
@@ -260,29 +300,40 @@ cmd_render() {
   local scratch="$3"
   assert_outside_repo "out-dir" "$repo" "$out_dir"
   assert_outside_repo "scratch-dir" "$repo" "$scratch"
-  mkdir -p "$out_dir/previews" "$scratch"
 
-  local renderer expected_previews
-  renderer="$(preview_source "$repo")"
-  if [[ "$renderer" == "$HARDWARE_PREVIEW_SOURCE" ]]; then
-    expected_previews=("${EXPECTED_HARDWARE_PREVIEWS[@]}")
-  else
-    expected_previews=("${EXPECTED_TUNER_PREVIEWS[@]}")
+  local layout expected_previews
+  layout="$(preview_layout "$repo")"
+  case "$layout" in
+    hardware) expected_previews=("${EXPECTED_HARDWARE_PREVIEWS[@]}") ;;
+    ticker) expected_previews=("${EXPECTED_TICKER_PREVIEWS[@]}") ;;
+    *) die "unrecognized TunerWidgetView layout in $repo/Shared/TunerChrome.swift; add its PNG set to verify-nts-widget.sh" ;;
+  esac
+
+  local previews_dir="$out_dir/previews"
+  if compgen -G "$previews_dir/*.png" >/dev/null; then
+    die "previews already exist in $previews_dir (use a fresh --out-dir)"
   fi
+  mkdir -p "$previews_dir" "$scratch"
 
   local icons_dir="$repo/NTSWidgetExtension/MixtapeIcons"
   [[ -s "$icons_dir/poolside.png" ]] || die "missing or empty mixtape icon: $icons_dir/poolside.png"
-  cmd_build_preview "$repo" "$scratch" "$renderer" 2>&1 | tee "$out_dir/build-preview.log"
+  echo "preview_layout: $layout"
+  if ! cmd_build_preview "$repo" "$scratch" 2>&1 | tee "$out_dir/build-preview.log"; then
+    die "renderer build failed (log: $out_dir/build-preview.log)"
+  fi
 
   local render_log="$out_dir/render-preview.log"
-  "$scratch/render-preview" "$out_dir/previews" "$icons_dir" 2>&1 | tee "$render_log"
+  if ! "$scratch/render-preview" "$previews_dir" "$icons_dir" 2>&1 | tee "$render_log"; then
+    die "renderer exited non-zero (log: $render_log)"
+  fi
 
-  local manifest="$out_dir/previews/manifest.txt"
-  : > "$manifest"
+  local manifest="$previews_dir/manifest.txt"
+  printf '# layout=%s renderer=%s\n' "$layout" "$PREVIEW_RENDERER" > "$manifest"
+  local entry name exp_w exp_h png_path bytes act_w act_h expected_names=" "
   for entry in "${expected_previews[@]}"; do
-    local name exp_w exp_h png_path bytes act_w act_h
     IFS=':' read -r name exp_w exp_h <<< "$entry"
-    png_path="$out_dir/previews/$name"
+    expected_names+="$name "
+    png_path="$previews_dir/$name"
     [[ -s "$png_path" ]] || die "missing or empty preview PNG: $png_path"
     bytes="$(stat -f %z "$png_path")"
     act_w="$(sips -g pixelWidth "$png_path" | awk '/pixelWidth:/ { print $2 }')"
@@ -293,6 +344,12 @@ cmd_render() {
     printf '%s %sx%s %s bytes\n' "$png_path" "$act_w" "$act_h" "$bytes" >> "$manifest"
   done
 
+  for png_path in "$previews_dir"/*.png; do
+    name="$(basename "$png_path")"
+    [[ "$expected_names" == *" $name "* ]] || die "unexpected preview PNG for $layout layout: $png_path"
+  done
+
+  echo "preview_count: ${#expected_previews[@]}"
   echo "preview_manifest: $manifest"
 }
 
@@ -305,6 +362,10 @@ cmd_test() {
   assert_outside_repo "out-dir" "$repo" "$out_dir"
   assert_outside_repo "scratch-dir" "$repo" "$scratch"
   mkdir -p "$out_dir" "$scratch"
+
+  # Hosted tests launch the host app; without the guard it would start the
+  # production player and write the installed widget's shared state.
+  has_xctest_guard "$repo" || die "$HOST_APP_SOURCE does not skip host services under XCTest; refusing to run hosted tests"
 
   local result_bundle="$out_dir/test-results.xcresult"
   local test_log="$out_dir/xcodebuild-test.log"
@@ -352,7 +413,10 @@ cmd_test() {
   if [[ "$status" -ne 0 ]]; then
     die "xcodebuild test failed with exit $status (log: $test_log)"
   fi
+  grep -q "$XCTEST_GUARD_LOG" "$test_log" || die "test host never logged '$XCTEST_GUARD_LOG' (log: $test_log)"
 
+  echo "xctest_host_guard_log: ok"
+  echo "tests: $(grep -E 'Executed [0-9]+ tests?, with' "$test_log" | tail -n 1 | sed 's/^[[:space:]]*//')"
   echo "test_log: $test_log"
   echo "result_bundle: $result_bundle"
 }
@@ -414,7 +478,7 @@ main() {
       ;;
     build-preview)
       [[ -n "$scratch_dir" ]] || scratch_dir="$(default_scratch_dir "$run_id")"
-      cmd_build_preview "$repo" "$scratch_dir" "$(preview_source "$repo")"
+      cmd_build_preview "$repo" "$scratch_dir"
       ;;
     test)
       [[ -n "$out_dir" ]] || out_dir="$(default_out_dir "$run_id")"

@@ -21,7 +21,7 @@ Preconditions:
 - `verify-nts-widget.sh doctor` printed `doctor: PASS`.
 - `OUT_DIR` and `SCRATCH_DIR` point to unique paths outside the repository checkout.
 
-- **Run metadata and alignment tests.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/HTMLEntityDecodingTests --only NTSWidgetHostTests/NTSLiveMetadataRequestTests --only NTSWidgetHostTests/FirstLineCenterAlignmentTests`. Exit code is `0`, with 8 `HTMLEntityDecodingTests`, 2 `NTSLiveMetadataRequestTests`, and 4 `FirstLineCenterAlignmentTests` passing.
+- **Run metadata and alignment tests.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/HTMLEntityDecodingTests --only NTSWidgetHostTests/NTSLiveMetadataRequestTests --only NTSWidgetHostTests/FirstLineCenterAlignmentTests`. Exit code is `0` and `xcodebuild-test.log` reports 0 failures for all three suites.
 - **Inspect copied alignment probe PNGs.** List `$OUT_DIR/alignment/` and open the copied `align-*.png` renders produced by `FirstLineCenterAlignmentTests`. Confirm the red marker sits at the vertical midpoint of the first text line on both single-line and two-line probes.
 - **Clean scratch files.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh cleanup --scratch-dir "$SCRATCH_DIR" --out-dir "$OUT_DIR"`. Confirm `$OUT_DIR/xcodebuild-test.log`, `$OUT_DIR/test-results.xcresult`, and `$OUT_DIR/alignment/` remain on disk.
 

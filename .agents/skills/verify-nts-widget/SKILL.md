@@ -49,10 +49,11 @@ Run this read-only check first before testing or whenever a build behaves unexpe
 `doctor` verifies each prerequisite without modifying files or processes:
 
 1. Full Xcode `xcodebuild` and `xcrun swiftc` exist under `DEVELOPER_DIR`.
-2. `NTSWidgetHost.xcodeproj`, the selected preview renderer, the seven shared preview sources, and 16 PNG files under `NTSWidgetExtension/MixtapeIcons/` exist. Check the `preview_renderer` line for the selected script.
-3. `NTSWidgetHost/NTSWidgetHost.entitlements` and `NTSWidgetExtension/NTSWidgetExtension.entitlements` contain no profile-dependent keys (`application-identifier`, `team-identifier`, `keychain-access-groups`, `application-groups`), and the extension keeps `com.apple.security.app-sandbox`.
-4. `NTSWidgetHost/Info.plist` declares the `ntsradio` URL scheme.
-5. Git branch, `HEAD` SHA, dirty file count, and read-only status of `/Applications/NTS Radio.app` print cleanly.
+2. `NTSWidgetHost.xcodeproj`, `scripts/render-v2.swift`, the seven shared preview sources, and 16 PNG files under `NTSWidgetExtension/MixtapeIcons/` exist, and `preview_layout` names a known widget layout (`hardware` or `ticker`).
+3. `NTSWidgetHost/NTSWidgetHostApp.swift` skips host services when `XCTestConfigurationFilePath` is set (`xctest_host_guard: ok`).
+4. `NTSWidgetHost/NTSWidgetHost.entitlements` and `NTSWidgetExtension/NTSWidgetExtension.entitlements` contain no profile-dependent keys (`application-identifier`, `team-identifier`, `keychain-access-groups`, `application-groups`), and the extension keeps `com.apple.security.app-sandbox`.
+5. `NTSWidgetHost/Info.plist` declares the `ntsradio` URL scheme.
+6. Git branch, `HEAD` SHA, dirty file count, and read-only status of `/Applications/NTS Radio.app` print cleanly.
 
 `doctor` exits `0` and prints `doctor: PASS` when the checkout is ready to verify.
 
@@ -81,6 +82,8 @@ Run a single test class or method with `--only` (repeatable):
 	--only NTSWidgetHostTests/RadioPlayerServiceTests
 ```
 
+`test` refuses to start unless the XCTest startup guard exists. Hosted tests launch the debug host app from `$SCRATCH_DIR/DerivedData`; the guard keeps that process from creating `RadioPlayerService.shared`, which would otherwise write the installed widget's shared state file. `test` fails unless `xcodebuild-test.log` contains the guard's `host services skipped for XCTest` line, and prints the final `Executed N tests` summary.
+
 Build and run the renderer for the current checkout:
 
 ```bash
@@ -91,7 +94,7 @@ Build and run the renderer for the current checkout:
 
 See `features/README.md` for per-feature recipes covering layout, playback transitions, URL routing and state sync, and live metadata decoding.
 
-Both renderers compile against the checkout's shared widget sources. If `TunerWidgetView` declares `usesContainerShape` in `Shared/TunerChrome.swift`, the verifier selects `scripts/render-v2.swift`. That renderer passes `usesContainerShape: false` to draw the hardware rim offscreen. The original Tuner layout uses `scripts/render-preview.swift`. Each `render` call compiles a fresh binary.
+`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveTickerChannel` selects the `ticker` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` already holds PNGs, or when any expected PNG is missing, empty, the wrong size, or joined by an unexpected PNG. `scripts/render-preview.swift` is the older standalone renderer and is not used.
 
 ## Evidence
 
@@ -102,22 +105,12 @@ A complete `run` produces these artifacts inside `$OUT_DIR`:
 - `doctor.log` records the read-only environment, entitlement, and git check.
 - `xcodebuild-test.log` records full `xcodebuild test` output and pass counts.
 - `test-results.xcresult` holds the Xcode result bundle for the test run.
-- `build-preview.log` records the selected renderer and compiler output.
+- `build-preview.log` records the renderer and compiler output.
 - `render-preview.log` records the PNG paths and pixel sizes printed by the renderer.
-- `previews/manifest.txt` lists every rendered PNG with verified byte size and `sips` pixel dimensions.
+- `previews/manifest.txt` names the layout, then lists every rendered PNG with verified byte size and `sips` pixel dimensions.
 - `alignment/align-*.png` holds copies of alignment probe PNGs emitted by `FirstLineCenterAlignmentTests`.
 
-The original Tuner layout produces seven PNGs:
-
-- `previews/nts-widget-medium.png` (`676x296`) shows `systemMedium` playing NTS 1 live.
-- `previews/nts-widget-large.png` (`676x708`) shows `systemLarge` playing NTS 1 live with ring icons visible.
-- `previews/nts-widget-medium-mixtape.png` (`676x296`) shows `systemMedium` playing the Poolside mixtape.
-- `previews/nts-widget-large-mixtape.png` (`676x708`) shows `systemLarge` playing the Poolside mixtape.
-- `previews/nts-widget-medium-paused.png` (`676x296`) shows `systemMedium` paused with the play glyph active.
-- `previews/nts-widget-medium-unavailable.png` (`676x296`) shows `systemMedium` in the offline unavailable state (`Couldn't connect` and `Tap to try again.`).
-- `previews/nts-widget-large-dots.png` (`676x708`) shows `systemLarge` with `showsIcons: false` (dots-only dial).
-
-The hardware layout produces six PNGs:
+The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces six PNGs:
 
 - `previews/01-medium-nts1.png` (`676x296`) shows medium playing NTS 1.
 - `previews/02-medium-mixtape.png` (`676x296`) shows medium playing Island Time.
@@ -126,12 +119,22 @@ The hardware layout produces six PNGs:
 - `previews/05-large-volume-low.png` (`676x708`) shows large playing Sheet Music at 20% volume.
 - `previews/06-medium-mixtape-paused.png` (`676x296`) shows medium with Island Time paused.
 
+The `ticker` layout (the simplified faceplate with the sliding live ticker) produces 18 PNGs. Medium files measure `676x296` and large files `676x708`:
+
+- `01`–`04` show medium playing NTS 1 and Island Time, once per ticker channel (`*-ticker1.png`, `*-ticker2.png`).
+- `05`–`08` show the same four states on large.
+- `09-medium-mixtape-paused.png` and `16-large-mixtape-paused.png` show Island Time paused.
+- `10-medium-long-title.png`, `11-medium-missing-metadata.png`, `12-large-long-title.png`, and `13-large-missing-metadata.png` show truncation and missing live titles.
+- `14-medium-mixtape-long-name.png` and `15-large-mixtape-long-name.png` show the longest mixtape name.
+- `17-medium-mixtape-connecting.png` shows a mixtape connecting.
+- `18-large-idle.png` shows the idle widget.
+
 Proof standards:
 
 - Inspect every changed or newly generated preview PNG directly before calling visual work verified.
 - Check both the command exit code and the executed test count in `xcodebuild-test.log`.
 - Confirm `git status --porcelain` stays clean after running verification.
-- Keep both renderers bound to the shared `TunerWidgetView` so previews use the same view as the extension.
+- Keep `scripts/render-v2.swift` bound to the shared `TunerWidgetView` so previews use the same view as the extension. When a branch changes the fixture list, update the matching `EXPECTED_*_PREVIEWS` array in `verify-nts-widget.sh`.
 - Static PNG renders and unit tests do not verify live macOS WidgetKit registration, `chronod` reloads, desktop vibrancy, or real audio streaming over `AVPlayer`. Report those manual checks from `MANUAL_TEST_PLAN.md` as unverified unless a human runs them on an installed bundle.
 
 ## Cleanup
@@ -150,4 +153,4 @@ After cleanup, verify that `$OUT_DIR/xcodebuild-test.log`, `$OUT_DIR/test-result
 
 ## Helpers
 
-Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh --help` for the command and flag reference. Use `build-preview` to compile the selected SwiftUI renderer without capturing PNGs.
+Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh --help` for the command and flag reference. Use `build-preview` to compile `scripts/render-v2.swift` without capturing PNGs.

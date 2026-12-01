@@ -23,7 +23,7 @@ Preconditions:
 - `OUT_DIR` and `SCRATCH_DIR` point to unique paths outside the repository checkout.
 
 - **Check URL scheme and entitlement invariants.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh doctor`. Confirm `entitlements_profile_check: ok`, `extension_sandbox: ok`, `url_scheme: ok (ntsradio)`, and `doctor: PASS`.
-- **Run URL, intent, and file store tests.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/WidgetActionTests --only NTSWidgetHostTests/IntentTests --only NTSWidgetHostTests/SharedPlayerStateFileStoreTests`. Exit code is `0`, with 5 `WidgetActionTests`, 4 `IntentTests`, and 5 `SharedPlayerStateFileStoreTests` passing.
+- **Run URL, intent, and file store tests.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/WidgetActionTests --only NTSWidgetHostTests/IntentTests --only NTSWidgetHostTests/SharedPlayerStateFileStoreTests`. Exit code is `0` and `xcodebuild-test.log` reports 0 failures for all three suites.
 - **Inspect proof log.** Check `$OUT_DIR/xcodebuild-test.log` to confirm `testDefaultLocationIsInsideTheWidgetExtensionContainer`, `testStateRoundTripsThroughAFreshStoreInstance`, `testCorruptFileLoadsIdleRatherThanCrashing`, and `testPlayActionRoundTripsPerStation` all passed.
 - **Clean scratch files.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh cleanup --scratch-dir "$SCRATCH_DIR" --out-dir "$OUT_DIR"`. Confirm `$OUT_DIR/xcodebuild-test.log` and `$OUT_DIR/test-results.xcresult` remain intact.
 
