@@ -146,8 +146,30 @@ final class HardwareSoundEffectsTests: XCTestCase {
     }
 
     @MainActor
-    func testDialTurnPlaysFirstClickImmediatelyAndSchedulesEveryRemainingDetent() async throws {
+    func testDialTurnWaitsForDefaultLeadBeforePlayingEveryDetent() async throws {
         let (player, voices, sleeper) = try makeDialPlayer()
+        defer { sleeper.finish() }
+        let offsets = DialMotion.clickOffsets(forSteps: 8)
+        let waits = [0.20] + zip(offsets, offsets.dropFirst()).map { $1 - $0 }
+
+        player.playDialTurn(steps: 8)
+        await sleeper.drain { sleeper.waits.count == 1 }
+        XCTAssertEqual(sleeper.waits, [0.20])
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[], [], [], []])
+
+        for index in waits.indices {
+            await sleeper.drain { sleeper.waits.count > index }
+            XCTAssertEqual(sleeper.waits.last, waits[index])
+            sleeper.wake(index)
+        }
+        await sleeper.drain { voices.last?.playedAtTimes.count == 2 }
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0, 0], [0, 0], [0, 0], [0, 0]])
+        XCTAssertEqual(sleeper.waits, waits)
+    }
+
+    @MainActor
+    func testDialTurnPlaysFirstClickImmediatelyAndSchedulesEveryRemainingDetent() async throws {
+        let (player, voices, sleeper) = try makeDialPlayer(leadDelay: 0)
         defer { sleeper.finish() }
         let offsets = DialMotion.clickOffsets(forSteps: 8)
         let waits = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
@@ -168,6 +190,22 @@ final class HardwareSoundEffectsTests: XCTestCase {
     }
 
     @MainActor
+    func testStoppingDuringLeadDropsEveryClickEvenWhenSleepReturns() async throws {
+        let (player, voices, sleeper) = try makeDialPlayer()
+        defer { sleeper.finish() }
+
+        player.playDialTurn(steps: 8)
+        await sleeper.drain { sleeper.waits.count == 1 }
+        XCTAssertEqual(sleeper.waits, [0.20])
+        player.stopDialTurn()
+        sleeper.wake(0)
+        await sleeper.drain { sleeper.wokenCount == 1 }
+        XCTAssertEqual(sleeper.wokenCount, 1)
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[], [], [], []])
+        XCTAssertEqual(sleeper.waits, [0.20])
+    }
+
+    @MainActor
     func testReplacingAndStoppingTurnDropsClicksEvenWhenOldSleepReturns() async throws {
         let (player, voices, sleeper) = try makeDialPlayer()
         defer { sleeper.finish() }
@@ -176,31 +214,46 @@ final class HardwareSoundEffectsTests: XCTestCase {
         await sleeper.drain { sleeper.waits.count == 1 }
         player.playDialTurn(steps: 3)
         await sleeper.drain { sleeper.waits.count == 2 }
+        XCTAssertEqual(sleeper.waits, [0.20, 0.20])
         sleeper.wake(0)
         await sleeper.drain { sleeper.wokenCount == 1 }
-        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [], []])
+        XCTAssertEqual(sleeper.wokenCount, 1)
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[], [], [], []])
 
         sleeper.wake(1)
         await sleeper.drain { sleeper.waits.count == 3 }
-        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [0], []])
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [], [], []])
+        let offsets = DialMotion.clickOffsets(forSteps: 3)
+        let delta = try XCTUnwrap(offsets.dropFirst().first)
+        XCTAssertEqual(sleeper.waits, [0.20, 0.20, delta])
         player.stopDialTurn()
         sleeper.wake(2)
         await sleeper.drain { sleeper.wokenCount == 3 }
-        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [0], [0], []])
+        XCTAssertEqual(sleeper.wokenCount, 3)
+        XCTAssertEqual(voices.map(\.playedAtTimes), [[0], [], [], []])
         XCTAssertEqual(voices.map(\.stopCalls), [0, 0, 0, 0])
     }
 
     @MainActor
-    private func makeDialPlayer() throws -> (HardwareSoundEffects, [RecordingVoice], SoundSleeper) {
+    private func makeDialPlayer(leadDelay: TimeInterval? = nil) throws -> (HardwareSoundEffects, [RecordingVoice], SoundSleeper) {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "HardwareSoundEffectsTests.\(UUID())"))
         let sleeper = SoundSleeper()
         var voices: [RecordingVoice] = []
-        let player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false, sleep: sleeper.sleep) { url in
+        func makeVoice(_ url: URL) -> RecordingVoice {
             let voice = RecordingVoice()
             if url.lastPathComponent == "dial_detent.caf" {
                 voices.append(voice)
             }
             return voice
+        }
+        let player: HardwareSoundEffects
+        if let leadDelay {
+            player = HardwareSoundEffects(
+                defaults: defaults, suppressPlayback: false, dialTurnLeadDelay: leadDelay,
+                sleep: sleeper.sleep, makeVoice: makeVoice
+            )
+        } else {
+            player = HardwareSoundEffects(defaults: defaults, suppressPlayback: false, sleep: sleeper.sleep, makeVoice: makeVoice)
         }
         return (player, voices, sleeper)
     }
@@ -371,7 +424,7 @@ private final class SoundSleeper {
     private var finished = false
 
     // Ignore cancellation until woken to verify that a stale timer cannot
-    // stop the new loop, even when its sleep has already returned.
+    // play a click or stop the new loop, even when its sleep has already returned.
     func sleep(_ duration: TimeInterval) async {
         guard !finished else { return }
         let index = waits.count

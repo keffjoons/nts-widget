@@ -211,7 +211,7 @@ cleanup_scratch() {
   local real_scratch
   real_scratch="$(canonical_scratch_dir "$repo" "$scratch" "$out_dir")" || exit 1
   if [[ -d "$real_scratch" ]]; then
-    rm -rf -- "$real_scratch"
+    python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$real_scratch" || return 1
     echo "cleaned scratch: $real_scratch"
   else
     echo "scratch already absent: $real_scratch"

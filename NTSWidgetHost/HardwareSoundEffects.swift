@@ -65,6 +65,7 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     private let defaults: UserDefaults
     private let suppressPlayback: Bool
     private let sleep: @MainActor (TimeInterval) async throws -> Void
+    private let dialTurnLeadDelay: TimeInterval
     private var voicePools: [HardwareSoundCue: VoicePool] = [:]
     private var tuningVoice: (any SoundEffectVoice)?
     private let tuningVolume: Float = 0.28
@@ -80,11 +81,14 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     init(
         defaults: UserDefaults = .standard,
         suppressPlayback: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+        // Allow WidgetKit time to paint the new dial position before the first click.
+        dialTurnLeadDelay: TimeInterval = 0.20,
         sleep: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         makeVoice: (URL) throws -> any SoundEffectVoice = { try AVAudioPlayer(contentsOf: $0) }
     ) {
         self.defaults = defaults
         self.suppressPlayback = suppressPlayback
+        self.dialTurnLeadDelay = dialTurnLeadDelay
         self.sleep = sleep
         guard !suppressPlayback else { return }
 
@@ -142,22 +146,29 @@ final class HardwareSoundEffects: SoundEffectPlaying {
     func playDialTurn(steps: Int) {
         stopDialTurn()
         guard !suppressPlayback, isEnabled, steps > 0 else { return }
-        play(.dialDetent)
 
         let offsets = DialMotion.clickOffsets(forSteps: steps)
-        guard offsets.count > 1 else { return }
-        dialTurnTask = Task { [weak self, sleep] in
-            for (previous, next) in zip(offsets, offsets.dropFirst()) {
-                do {
+        if dialTurnLeadDelay <= 0 {
+            play(.dialDetent)
+            guard offsets.count > 1 else { return }
+        }
+        dialTurnTask = Task { [weak self, dialTurnLeadDelay, sleep] in
+            do {
+                try Task.checkCancellation()
+                if dialTurnLeadDelay > 0 {
+                    try await sleep(dialTurnLeadDelay)
                     try Task.checkCancellation()
+                    self?.play(.dialDetent)
+                }
+                for (previous, next) in zip(offsets, offsets.dropFirst()) {
                     try await sleep(next - previous)
                     try Task.checkCancellation()
-                } catch {
-                    return
+                    self?.play(.dialDetent)
                 }
-                self?.play(.dialDetent)
+                self?.dialTurnTask = nil
+            } catch {
+                return
             }
-            self?.dialTurnTask = nil
         }
     }
 

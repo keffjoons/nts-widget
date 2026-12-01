@@ -43,13 +43,15 @@ struct LiveLaneItem: Equatable, Sendable {
 
     let lane: LiveLane
     let title: String
-    /// Second line of the readout, e.g. "London · until 13:00".
+    /// Additional readout text, e.g. "London · until 13:00".
     let detail: String?
     let isActive: Bool
     let isFault: Bool
     let isFallbackTitle: Bool
 
     var station: Station { lane.station }
+    var mediumDetailSuffix: String? { detail.map { " · \($0)" } }
+    var mediumLine: String { mediumDetailSuffix.map { title + $0 } ?? title }
 
     static func make(for lane: LiveLane, snapshot: TunerSnapshot) -> LiveLaneItem {
         let station = lane.station
@@ -588,6 +590,8 @@ enum LiveMarquee {
 struct LiveMarqueeSchedule {
     static let refreshWindow: TimeInterval = 15 * 60
     static let maxScrollingSteps = 16
+    /// Cover a minute of steady playback without changing the 32 s phase grid.
+    static let steadyStepCount = 30
 
     struct Step: Equatable, Sendable {
         let date: Date
@@ -602,6 +606,7 @@ struct LiveMarqueeSchedule {
         let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
         return LiveLane.allCases.contains { lane in
             let item = snapshot.laneItem(for: lane)
+            guard family == .systemLarge else { return layout.overflows(item.mediumLine) }
             return layout.overflows(item.title)
                 || (item.detail.map { layout.overflows($0, fontSize: layout.detailFontSize) } ?? false)
         }
@@ -616,7 +621,7 @@ struct LiveMarqueeSchedule {
 
         let interval = LiveMarquee.stepInterval
         let firstTick = Int(floor(start.timeIntervalSinceReferenceDate / interval))
-        let lastTick = firstTick + (interactive ? 2 : Self.maxScrollingSteps)
+        let lastTick = firstTick + (interactive ? 2 : Self.steadyStepCount)
         steps = (firstTick...lastTick).map { tick in
             let step = (tick % Self.maxScrollingSteps + Self.maxScrollingSteps) % Self.maxScrollingSteps
             return Step(
@@ -1214,25 +1219,40 @@ private struct LiveLaneRow: View {
                     .frame(width: layout.cueDiameter, height: layout.cueDiameter)
                     .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
 
-                VStack(alignment: .leading, spacing: isLarge ? 2.5 : 1.5) {
-                    MarqueeText(
-                        text: item.title,
-                        fontSize: layout.titleFontSize,
-                        font: layout.titleFont,
-                        color: item.isFallbackTitle ? Theme.muted : Theme.ink,
-                        layout: layout,
-                        position: marquee,
-                        reduceMotion: reduceMotion
-                    )
-                    if let detail = item.detail {
+                Group {
+                    if isLarge {
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            MarqueeText(
+                                text: item.title,
+                                fontSize: layout.titleFontSize,
+                                font: layout.titleFont,
+                                color: titleColor,
+                                layout: layout,
+                                position: marquee,
+                                reduceMotion: reduceMotion
+                            )
+                            if let detail = item.detail {
+                                MarqueeText(
+                                    text: detail,
+                                    fontSize: layout.detailFontSize,
+                                    font: layout.detailFont,
+                                    color: detailColor,
+                                    layout: layout,
+                                    position: marquee,
+                                    reduceMotion: reduceMotion
+                                )
+                            }
+                        }
+                    } else {
                         MarqueeText(
-                            text: detail,
-                            fontSize: layout.detailFontSize,
-                            font: layout.detailFont,
-                            color: item.isFault ? Theme.Hardware.ledFault : Theme.muted,
+                            text: item.mediumLine,
+                            fontSize: layout.titleFontSize,
+                            font: layout.titleFont,
+                            color: titleColor,
                             layout: layout,
                             position: marquee,
-                            reduceMotion: reduceMotion
+                            reduceMotion: reduceMotion,
+                            mediumContent: mediumContent
                         )
                     }
                 }
@@ -1244,6 +1264,15 @@ private struct LiveLaneRow: View {
         }
         .accessibilityLabel([item.station.displayName, item.title, item.detail].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue(item.isActive ? "Playing" : "")
+    }
+
+    private var titleColor: Color { item.isFallbackTitle ? Theme.muted : Theme.ink }
+    private var detailColor: Color { item.isFault ? Theme.Hardware.ledFault : Theme.muted }
+
+    private var mediumContent: Text {
+        let title = Text(verbatim: item.title).foregroundColor(titleColor)
+        guard let suffix = item.mediumDetailSuffix else { return title }
+        return title + Text(verbatim: suffix).foregroundColor(detailColor)
     }
 }
 
@@ -1257,6 +1286,7 @@ private struct MarqueeText: View {
     let layout: ReadoutLayout
     let position: MarqueePosition
     let reduceMotion: Bool
+    var mediumContent: Text? = nil
 
     var body: some View {
         let presentation = LiveMarquee.presentation(
@@ -1264,18 +1294,20 @@ private struct MarqueeText: View {
         )
         switch presentation {
         case let .stationary(text):
-            Text(text)
+            (mediumContent ?? Text(text))
                 .font(font)
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .truncationMode(.tail)
         case let .scrolling(text, offset, firstVisibleCopy, cycleLength):
+            let copyText = mediumContent.map { $0 + Text(verbatim: LiveMarquee.separator).foregroundColor(Theme.muted) }
+                ?? Text(text)
             // Visible copies keep their identity through a wrap. Buffer an extra
             // copy at each edge so only fully clipped copies enter or leave.
             ZStack(alignment: .leading) {
                 ForEach((firstVisibleCopy - 1)...(firstVisibleCopy + 2), id: \.self) { copy in
                     let xOffset = CGFloat(copy - firstVisibleCopy) * cycleLength - offset
-                    Text(text)
+                    copyText
                         .font(font)
                         .foregroundStyle(color)
                         .lineLimit(1)

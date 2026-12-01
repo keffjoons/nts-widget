@@ -68,8 +68,8 @@ struct PreviewRenderer {
         }
         let nts1 = channel("Soup To Nuts w/ babyschön")
         let nts2 = channel("Bibio & Dorian Concept")
-        let shortNTS1 = channel("Lower Leisure")
-        let shortNTS2 = channel("Zakia")
+        let shortNTS1 = TunerSnapshot.ChannelInfo(title: "Lower Leisure")
+        let shortNTS2 = TunerSnapshot.ChannelInfo(title: "Zakia", location: "London")
         let longNTS1 = channel("GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE", "Belfast")
         let missing = TunerSnapshot.ChannelInfo()
 
@@ -162,7 +162,7 @@ struct PreviewRenderer {
         print("connecting marquee: three advancing frames across an epoch boundary")
 
         for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
-            // Keep the separator visible at midpoint, including in the medium detail line.
+            // Keep the scrolling text visible at midpoint in both layouts.
             let firstChannel = family == .systemMedium
                 ? channel("GOD'S WAITING ROOM W/ DAVID", "Los Angeles") : longNTS1
             let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: firstChannel, ch2: nts2)

@@ -128,7 +128,7 @@ The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1
 - `09-medium-mixtape-connecting.png` shows a mixtape connecting.
 - `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
 
-It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing titles, the timeline schedules 17 entries on the wall-clock 2 s grid, with a three-entry slice while connecting. The renderer checks the 32 s epoch wrap for identical pixels and the connecting slice for three distinct frames. Real desktop frame pacing and reload acceptance require an installed-widget check.
+It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing text, the timeline schedules 31 entries spanning 60 s on the wall-clock 2 s grid, with a three-entry slice while connecting. The renderer checks the 32 s epoch wrap for identical pixels and the connecting slice for three distinct frames. Real desktop frame pacing and reload acceptance require an installed-widget check.
 
 Proof standards:
 
@@ -148,7 +148,7 @@ Remove only the disposable scratch directory (`DerivedData` and the compiled `re
 	--out-dir "$OUT_DIR"
 ```
 
-The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. Every subcommand canonicalizes `--scratch-dir` (resolving symlinks such as `/tmp` and missing leaves) and uses only the canonical path afterwards. It refuses any `..` component, any symlink component other than a system alias leading to a temp root (such as `/tmp` or `/var`), `/`, `$HOME`, `/tmp`, `/private/tmp`, `$TMPDIR`, the repository, anything inside or containing the repository, anything inside or containing `--out-dir`, and anything not strictly inside `/private/tmp` or `$TMPDIR`. It exits non-zero before calling `rm`. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
+The `run` subcommand executes this cleanup automatically on both success and failure through an `EXIT` trap. Every subcommand canonicalizes `--scratch-dir` (resolving symlinks such as `/tmp` and missing leaves) and uses only the canonical path afterwards. It refuses any `..` component, any symlink component other than a system alias leading to a temp root (such as `/tmp` or `/var`), `/`, `$HOME`, `/tmp`, `/private/tmp`, `$TMPDIR`, the repository, anything inside or containing the repository, anything inside or containing `--out-dir`, and anything not strictly inside `/private/tmp` or `$TMPDIR`. Cleanup uses Python's `shutil.rmtree` after these checks. It never kills processes by name and never touches `/Applications/NTS Radio.app`.
 
 After cleanup, verify that `$OUT_DIR/xcodebuild-test.log`, `$OUT_DIR/test-results.xcresult`, and `$OUT_DIR/previews/manifest.txt` still exist on disk.
 
