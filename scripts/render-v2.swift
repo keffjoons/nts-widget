@@ -86,8 +86,8 @@ struct PreviewRenderer {
         let longAndMissing = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: longNTS1, ch2: missing)
         let nts1Failed = snapshot(.nts1, playing: false, failed: true)
 
-        let medium = CGSize(width: 338, height: 148)
-        let large = CGSize(width: 338, height: 354)
+        let medium = CGSize(width: 344, height: 164)
+        let large = CGSize(width: 344, height: 344)
 
         func card(_ family: WidgetFamily, _ snap: TunerSnapshot, _ marquee: MarqueePosition = MarqueePosition(progress: 0)) -> some View {
             let size = family == .systemLarge ? large : medium
@@ -99,7 +99,7 @@ struct PreviewRenderer {
                 usesContainerShape: false
             )
             .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: FaceplateLayout.widgetCornerRadius, style: .continuous))
         }
 
         // Both live lanes in every state; overflowing titles pinned at the

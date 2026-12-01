@@ -4,8 +4,8 @@ The medium and large macOS widgets show NTS 1, NTS 2, and the 16-station mixtape
 
 ## Sub-features
 
-- `layout-medium-live` fits the controls and channel readout inside `systemMedium` (`338x148` pt, `676x296` px at 2x).
-- `layout-large-live` fits the full dial and channel readouts inside `systemLarge` (`338x354` pt, `676x708` px at 2x).
+- `layout-medium-live` fits the controls and channel readout inside `systemMedium` (`344x164` pt, `688x328` px at 2x for `two-lane`).
+- `layout-large-live` fits the full dial and channel readouts inside `systemLarge` (`344x344` pt, `688x688` px at 2x for `two-lane`).
 - `layout-mixtape-dial` highlights the active mixtape in both layouts.
 - `layout-hardware-sheet-music-and-pause` covers the large `hardware` widget with Sheet Music active and the medium widget with a mixtape paused.
 - `layout-two-lane-states` covers both lanes while NTS 1, NTS 2, or a mixtape plays, paused, connecting, idle, failed, short titles, long titles, missing metadata, and Reduce Motion in the `two-lane` layout.
@@ -24,10 +24,10 @@ Preconditions:
 - `verify-nts-widget.sh doctor` printed `doctor: PASS` and confirmed 16 PNG icons in `NTSWidgetExtension/MixtapeIcons/`.
 - `OUT_DIR` and `SCRATCH_DIR` point to unique paths outside the repository checkout.
 
-- **Render the current layout.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh render --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR"`. Expect exit code `0`. Check the first line of `$OUT_DIR/previews/manifest.txt` for the layout, then six PNGs for `hardware` or 16 PNGs plus 12 `motion/` files for `two-lane`. Medium measures `676x296` and large measures `676x708`.
+- **Render the current layout.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh render --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR"`. Expect exit code `0`. Check the first line of `$OUT_DIR/previews/manifest.txt` for the layout, then six PNGs for `hardware` or 16 PNGs plus 12 `motion/` files for `two-lane`. For `two-lane`, medium measures `688x328` and large `688x688`. The historical `hardware` sizes are `676x296` and `676x708`.
 - **Verify the station catalog.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/StationTests`. Expect all `StationTests` cases to pass.
 - **Inspect the `hardware` previews.** Open every PNG listed in the manifest. Check the active channel indicator, mixtape dial, AirPlay button, rounded rim, and large readout deck. Confirm that `05-large-volume-low.png` highlights the Sheet Music glyph and shows Sheet Music in the readout, and that the paused mixtape indicator is off.
-- **Inspect the `two-lane` previews.** Open every PNG listed in the manifest. Confirm that every capture shows a red-cued NTS 1 row above a bone-cued NTS 2 row, that no mixtape name appears in the readout, that a missing title reads a muted `Live radio`, that `06-medium-short-titles.png` and `08-medium-reduce-motion.png` show still titles (the latter tail-truncated), and that paused, connecting, idle, and failed captures differ only in LEDs, glow, and the failed row's caption.
+- **Inspect the `two-lane` previews.** Open every PNG listed in the manifest. Check the clearance around the red button, mixtape LED, and AirPlay well and the concentric readout corners. Confirm that every capture shows a red-cued NTS 1 row above a bone-cued NTS 2 row, that no mixtape name appears in the readout, that a missing title reads a muted `Live radio`, that `06-medium-short-titles.png` and `08-medium-reduce-motion.png` show still titles (the latter tail-truncated), and that paused, connecting, idle, and failed captures differ only in LEDs, glow, and the failed row's caption.
 - **Inspect the marquee motion.** Open `motion/*-marquee-rtl-*.png` in order and confirm the overflowing title moves right to left while a title that fits stays put. `render` already fails if the `000` and `100` frames differ. Open both GIFs to watch one seamless loop.
 - **Verify the lanes and marquee logic.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh test --out-dir "$OUT_DIR" --scratch-dir "$SCRATCH_DIR" --only NTSWidgetHostTests/LiveReadoutTests --only NTSWidgetHostTests/FaceplateLayoutTests`. Expect every case to pass.
 - **Clean scratch files.** Run `.agents/skills/verify-nts-widget/scripts/verify-nts-widget.sh cleanup --scratch-dir "$SCRATCH_DIR" --out-dir "$OUT_DIR"`. Scratch artifacts are removed while all PNGs and `$OUT_DIR/previews/manifest.txt` remain on disk.

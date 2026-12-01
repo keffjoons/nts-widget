@@ -94,7 +94,7 @@ Build and run the renderer for the current checkout:
 
 See `features/README.md` for per-feature recipes covering layout, playback transitions, URL routing and state sync, and live metadata decoding.
 
-`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveLane` selects the `two-lane` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. For `two-lane` it also passes `--motion-dir "$OUT_DIR/motion"` and validates the marquee frames and GIFs. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` or `motion/` already holds files, when any expected file is missing, empty, the wrong size, or joined by an unexpected file, when a marquee's progress `0` and `1` frames differ (the loop would not be seamless), when its `0` and `0.5` frames match (it would not move), or when a marquee GIF has fewer than 8 frames. `scripts/render-preview.swift` is the older standalone renderer and is not used.
+`render` compiles `scripts/render-v2.swift` with the checkout's `Shared/` sources, so the PNGs come from the same `TunerWidgetView` the extension ships. It picks the expected PNG set from `Shared/TunerChrome.swift`, not from the renderer: `enum LiveLane` selects the `two-lane` layout, otherwise `var usesContainerShape` selects the `hardware` layout, and anything else fails. For `two-lane` it also passes `--motion-dir "$OUT_DIR/motion"` and validates the marquee frames and GIFs. `render` fails non-zero when the renderer does not compile (the previous binary is deleted first, so it never runs), when the renderer exits non-zero, when `previews/` or `motion/` already holds files, when any expected file is missing, empty, the wrong size, or joined by an unexpected file, when a marquee's progress `0` and `1` frames differ (the loop would not be seamless), when its `0` and `0.5` frames match (it would not move), or when the renderer reports a marquee GIF frame count other than 32. `scripts/render-preview.swift` is the older standalone renderer and is not used.
 
 ## Evidence
 
@@ -119,7 +119,7 @@ The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces s
 - `previews/05-large-volume-low.png` (`676x708`) shows large playing Sheet Music. The fixture sets 20% volume, but this faceplate has no volume slider, so the PNG does not show volume.
 - `previews/06-medium-mixtape-paused.png` (`676x296`) shows medium with Island Time paused.
 
-The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1 over NTS 2) produces 16 PNGs. Medium files measure `676x296` and large files `676x708`:
+The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1 over NTS 2) produces 16 PNGs. Medium files measure `688x328` and large files `688x688`, matching the macOS 26 desktop sizes at 2x with a 28 pt continuous outer radius:
 
 - `01`–`05` and `10`–`14` show medium and large with NTS 1 playing, NTS 2 playing, Island Time playing, Island Time paused, and idle. Both lanes show their live titles in every one, and no mixtape name appears.
 - `06-medium-short-titles.png` shows two titles that fit, so neither slides.
@@ -128,7 +128,7 @@ The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1
 - `09-medium-mixtape-connecting.png` shows a mixtape connecting.
 - `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
 
-It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). WidgetKit itself steps the marquee one timeline entry every 2 s with a 2 s linear animation, so these renders prove geometry and the seamless wrap, not real-device frame pacing.
+It also writes `motion/{medium,large}-marquee-rtl-{000,025,050,075,100}.png` (scrub progress through one right-to-left loop) and `motion/{medium,large}-marquee-rtl.gif` (32-frame looping GIFs). For overflowing titles, the WidgetKit timeline schedules 30 marquee entries at 2 s intervals, then a resting entry at the beginning of both titles at 60 s. The preview frames show geometry and the seamless wrap. Real desktop frame pacing and reload acceptance require an installed-widget check.
 
 Proof standards:
 

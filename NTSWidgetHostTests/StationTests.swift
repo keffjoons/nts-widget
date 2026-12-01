@@ -19,6 +19,19 @@ final class StationTests: XCTestCase {
         XCTAssertEqual(Set(Station.mixtapes.map(\.streamURL)).count, 16)
     }
 
+    func testAllMixtapeGlyphNamesExistInTheAssetCatalog() throws {
+        let catalog = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Assets.xcassets")
+        let imageSets = Set(try FileManager.default.contentsOfDirectory(atPath: catalog.path))
+        let names = Station.mixtapes.map(\.assetName)
+
+        XCTAssertEqual(Set(names).count, 16)
+        for name in names {
+            XCTAssertTrue(imageSets.contains("\(name).imageset"), "Missing mixtape glyph: \(name)")
+        }
+    }
+
     func testMixtapeStepWraps() {
         XCTAssertEqual(Station.fieldRecordings.steppedMixtape(1), .poolside)
         XCTAssertEqual(Station.poolside.steppedMixtape(-1), .fieldRecordings)
@@ -117,12 +130,12 @@ final class StationTests: XCTestCase {
 /// Every faceplate control is a `Link`, and overlapping links steal each
 /// other's taps, so the AirPlay target must not touch any mixtape glyph's.
 final class FaceplateLayoutTests: XCTestCase {
-    private let medium = FaceplateLayout(widgetSize: CGSize(width: 338, height: 148), family: .systemMedium)
-    private let large = FaceplateLayout(widgetSize: CGSize(width: 338, height: 354), family: .systemLarge)
+    private let medium = FaceplateLayout(widgetSize: CGSize(width: 344, height: 164), family: .systemMedium)
+    private let large = FaceplateLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
 
     func testLargeFaceplateIsTheTopOfTheWidget() {
-        XCTAssertEqual(large.size, CGSize(width: 338, height: 250))
-        XCTAssertEqual(medium.size, CGSize(width: 338, height: 148))
+        XCTAssertEqual(large.size, CGSize(width: 344, height: 241))
+        XCTAssertEqual(medium.size, CGSize(width: 344, height: 164))
     }
 
     func testPlateSpansFullWidgetWidthWithoutSideGutter() {
@@ -153,14 +166,14 @@ final class FaceplateLayoutTests: XCTestCase {
     /// channel buttons, or (on large) the faceplate, across widths.
     func testReadoutBoxStaysInItsPanelAtEveryWidth() {
         for width in stride(from: 300, through: 380, by: 2) {
-            let mediumSize = CGSize(width: CGFloat(width), height: 148)
+            let mediumSize = CGSize(width: CGFloat(width), height: 164)
             let faceplate = FaceplateLayout(widgetSize: mediumSize, family: .systemMedium)
             let box = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium).boxFrame
             XCTAssertTrue(faceplate.mediumReadoutFrame.contains(box), "medium \(width): \(box)")
             XCTAssertFalse(box.intersects(faceplate.dialFrame), "medium \(width)")
             XCTAssertFalse(box.intersects(faceplate.airplayButtonFrame), "medium \(width)")
 
-            let largeSize = CGSize(width: CGFloat(width), height: 354)
+            let largeSize = CGSize(width: CGFloat(width), height: 344)
             let largeFaceplate = FaceplateLayout(widgetSize: largeSize, family: .systemLarge)
             let largeBox = ReadoutLayout(widgetSize: largeSize, family: .systemLarge).boxFrame
             XCTAssertGreaterThan(largeBox.minY, largeFaceplate.size.height, "large \(width)")
@@ -169,10 +182,33 @@ final class FaceplateLayoutTests: XCTestCase {
         }
     }
 
+    func testReadoutCornersFollowTheDesktopBezelAndSeams() {
+        XCTAssertEqual(FaceplateLayout.widgetCornerRadius, 28)
+        let mediumReadout = ReadoutLayout(widgetSize: medium.size, family: .systemMedium)
+        XCTAssertEqual(mediumReadout.boxFrame, medium.mediumReadoutFrame.insetBy(dx: 8, dy: 8))
+        XCTAssertEqual(mediumReadout.cornerRadii.topLeading, 8)
+        XCTAssertEqual(mediumReadout.cornerRadii.topTrailing, 8)
+        XCTAssertEqual(mediumReadout.cornerRadii.bottomTrailing, 8)
+        XCTAssertEqual(mediumReadout.boxFrame.minX + mediumReadout.cornerRadii.bottomLeading, 28)
+        XCTAssertEqual(mediumReadout.boxFrame.maxY - mediumReadout.cornerRadii.bottomLeading, medium.size.height - 28)
+
+        let largeSize = CGSize(width: 344, height: 344)
+        let largeReadout = ReadoutLayout(widgetSize: largeSize, family: .systemLarge)
+        let top = large.size.height + FaceplateLayout.seamWidth
+        let deck = CGRect(x: 0, y: top, width: largeSize.width, height: largeSize.height - top)
+        XCTAssertEqual(largeReadout.boxFrame, deck.insetBy(dx: 12, dy: 12))
+        XCTAssertEqual(largeReadout.cornerRadii.topLeading, 10)
+        XCTAssertEqual(largeReadout.cornerRadii.topTrailing, 10)
+        XCTAssertEqual(largeReadout.boxFrame.minX + largeReadout.cornerRadii.bottomLeading, 28)
+        XCTAssertEqual(largeReadout.boxFrame.maxX - largeReadout.cornerRadii.bottomTrailing, largeSize.width - 28)
+        XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadii.bottomLeading, largeSize.height - 28)
+        XCTAssertEqual(largeReadout.boxFrame.maxY - largeReadout.cornerRadii.bottomTrailing, largeSize.height - 28)
+    }
+
     func testBothLanesGetARoomyRowAndATitleLane() {
-        let size = CGSize(width: 338, height: 148)
+        let size = CGSize(width: 344, height: 164)
         let mediumReadout = ReadoutLayout(widgetSize: size, family: .systemMedium)
-        let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 338, height: 354), family: .systemLarge)
+        let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
         XCTAssertGreaterThanOrEqual(mediumReadout.rowHeight, 24)
         XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
         XCTAssertGreaterThan(mediumReadout.laneWidth, 100)
@@ -188,9 +224,9 @@ final class FaceplateLayoutTests: XCTestCase {
     /// AirPlay button stays inside the dial plate and never overlaps any of
     /// the 16 mixtape tap targets.
     func testAirPlayTargetNeverOverlapsAMixtapeKey() {
-        let layouts = stride(from: 300, through: 380, by: 2).flatMap { width in [
-            ("medium \(width)", FaceplateLayout(widgetSize: CGSize(width: width, height: 148), family: .systemMedium)),
-            ("large \(width)", FaceplateLayout(widgetSize: CGSize(width: width, height: 354), family: .systemLarge)),
+        let layouts = (300...380).flatMap { width in [
+            ("medium \(width)", FaceplateLayout(widgetSize: CGSize(width: width, height: 164), family: .systemMedium)),
+            ("large \(width)", FaceplateLayout(widgetSize: CGSize(width: width, height: 344), family: .systemLarge)),
         ] }
         for (name, layout) in layouts {
             let keys = layout.mixtapeKeyFrames
@@ -208,7 +244,7 @@ final class FaceplateLayoutTests: XCTestCase {
     /// 16 medium targets must be disjoint at any plausible width.
     func testMixtapeKeysArePairwiseDisjoint() {
         for width in stride(from: 300, through: 380, by: 1) {
-            for (name, family, height) in [("medium", WidgetFamily.systemMedium, 148.0), ("large", .systemLarge, 354.0)] {
+            for (name, family, height) in [("medium", WidgetFamily.systemMedium, 164.0), ("large", .systemLarge, 344.0)] {
                 let layout = FaceplateLayout(widgetSize: CGSize(width: CGFloat(width), height: height), family: family)
                 let keys = layout.mixtapeKeyFrames
                 XCTAssertEqual(keys.count, 16)
@@ -231,8 +267,8 @@ final class FaceplateLayoutTests: XCTestCase {
 
 /// The readout's two permanent lanes and their right-to-left marquee.
 final class LiveReadoutTests: XCTestCase {
-    private let mediumSize = CGSize(width: 338, height: 148)
-    private let largeSize = CGSize(width: 338, height: 354)
+    private let mediumSize = CGSize(width: 344, height: 164)
+    private let largeSize = CGSize(width: 344, height: 344)
     private let longTitle = "GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE"
 
     private func state(
@@ -407,31 +443,42 @@ final class LiveReadoutTests: XCTestCase {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_001)
         let fits = state(.nts1, playing: true, status: "Playing NTS 1", nts1: "Zakia", nts2: nil)
         XCTAssertFalse(LiveMarqueeSchedule.needsMotion(state: fits, widgetSize: mediumSize, family: .systemMedium))
-        let steps = LiveMarqueeSchedule.steps(startingAt: start, needsMotion: false)
-        XCTAssertEqual(steps, [LiveMarqueeSchedule.Step(date: start, step: 400_000_000)])
+        let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: false)
+        XCTAssertEqual(schedule.steps, [LiveMarqueeSchedule.Step(date: start, position: MarqueePosition())])
+        XCTAssertEqual(schedule.nextRefresh, start.addingTimeInterval(15 * 60))
     }
 
-    func testScheduleStepsAcrossTheRefreshWindowWhenALaneOverflows() {
+    func testOverflowingMarqueeRunsABoundedBurstThenRestsAtTheStartOfBothTitles() throws {
         let start = Date(timeIntervalSinceReferenceDate: 800_000_001)
-        let overflowing = state(.islandTime, playing: true, status: "Playing Island Time", nts1: "Zakia", nts2: longTitle)
-        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: overflowing, widgetSize: mediumSize, family: .systemMedium))
-        XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: overflowing, widgetSize: largeSize, family: .systemLarge))
+        let onlyNTS2Overflows = state(.islandTime, playing: true, status: "Playing Island Time", nts1: "Zakia", nts2: longTitle)
+        let overflowing = state(.islandTime, playing: false, status: "Paused", nts1: longTitle, nts2: longTitle + " LIVE")
+        for (size, family) in [(mediumSize, WidgetFamily.systemMedium), (largeSize, .systemLarge)] {
+            XCTAssertTrue(LiveMarqueeSchedule.needsMotion(state: onlyNTS2Overflows, widgetSize: size, family: family))
+            let needsMotion = LiveMarqueeSchedule.needsMotion(state: overflowing, widgetSize: size, family: family)
+            XCTAssertTrue(needsMotion)
+            let schedule = LiveMarqueeSchedule(startingAt: start, needsMotion: needsMotion)
+            XCTAssertEqual(schedule.steps.count, 31)
+            XCTAssertLessThanOrEqual(schedule.steps.count, 32)
+            for (index, step) in schedule.steps.dropLast().enumerated() {
+                XCTAssertEqual(step.date, start.addingTimeInterval(Double(index) * 2))
+                XCTAssertEqual(step.position, MarqueePosition(step: index))
+            }
 
-        let steps = LiveMarqueeSchedule.steps(startingAt: start, needsMotion: true)
-        // An unaligned start adds one entry before the first aligned step.
-        XCTAssertEqual(steps.count, Int(LiveMarqueeSchedule.refreshWindow / LiveMarquee.stepInterval) + 1)
-        XCTAssertEqual(steps.first?.date, start)
-        XCTAssertEqual(steps.first?.step, 400_000_000)
-        for (previous, next) in zip(steps, steps.dropFirst()) {
-            XCTAssertEqual(next.step, previous.step + 1)
-            XCTAssertLessThanOrEqual(next.date.timeIntervalSince(previous.date), LiveMarquee.stepInterval)
-            XCTAssertEqual(next.date.timeIntervalSinceReferenceDate, Double(next.step) * LiveMarquee.stepInterval)
+            let resting = try XCTUnwrap(schedule.steps.last)
+            XCTAssertEqual(resting.date, start.addingTimeInterval(60))
+            XCTAssertEqual(schedule.nextRefresh, resting.date)
+            XCTAssertEqual(resting.position, MarqueePosition(progress: 0))
+
+            let layout = ReadoutLayout(widgetSize: size, family: family)
+            let snapshot = TunerSnapshot.from(overflowing)
+            for lane in LiveLane.allCases {
+                let title = snapshot.laneItem(for: lane).title
+                XCTAssertEqual(
+                    LiveMarquee.presentation(title: title, layout: layout, position: resting.position, reduceMotion: false),
+                    .scrolling(offset: 0, loop: 0, cycleLength: layout.titleWidth(title) + LiveMarquee.gap)
+                )
+            }
         }
-        XCTAssertLessThan(steps.last!.date, start.addingTimeInterval(LiveMarqueeSchedule.refreshWindow))
-
-        // A reload later in the window continues the same loop position.
-        let reload = LiveMarqueeSchedule.steps(startingAt: start.addingTimeInterval(61), needsMotion: true)
-        XCTAssertEqual(reload.first?.step, steps.first { $0.date >= start.addingTimeInterval(60) }?.step)
     }
 
     /// Timeline steps only change the marquee position: every entry carries
@@ -447,7 +494,7 @@ final class LiveReadoutTests: XCTestCase {
         let playing = state(.islandTime, playing: true, status: "Playing Island Time", nts1: longTitle, nts2: longTitle)
         let before = playing
         let needsMotion = LiveMarqueeSchedule.needsMotion(state: playing, widgetSize: mediumSize, family: .systemMedium)
-        let steps = LiveMarqueeSchedule.steps(startingAt: .now, needsMotion: needsMotion)
+        let steps = LiveMarqueeSchedule(startingAt: .now, needsMotion: needsMotion).steps
         XCTAssertGreaterThan(steps.count, 1)
 
         let snapshot = TunerSnapshot.from(playing)
@@ -455,7 +502,7 @@ final class LiveReadoutTests: XCTestCase {
         for step in steps {
             for lane in LiveLane.allCases {
                 let item = snapshot.laneItem(for: lane)
-                _ = LiveMarquee.presentation(title: item.title, layout: layout, position: MarqueePosition(step: step.step), reduceMotion: false)
+                _ = LiveMarquee.presentation(title: item.title, layout: layout, position: step.position, reduceMotion: false)
                 XCTAssertEqual(TunerActions.widget.play(item.station), WidgetAction.play(lane.station).url)
             }
         }

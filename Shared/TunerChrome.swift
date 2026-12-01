@@ -9,9 +9,8 @@ import CoreText
 // bone below) whatever is playing. A title wider than its lane loops right
 // to left, stepped by pre-computed WidgetKit timeline entries (no timers or
 // infinite animations). Every control is a `Link` to an ntsradio:// URL
-// handled by the host app — see Shared/WidgetAction.swift. Render-path I/O
-// (see `TunerArtwork`) is local bundled artwork only (cached in memory; zero
-// network I/O, timers, infinite animations, or host IPC).
+// handled by the host app — see Shared/WidgetAction.swift. Runtime glyphs
+// come from the asset catalog; only offscreen previews load PNGs.
 
 // MARK: - Snapshot & live lanes
 
@@ -151,53 +150,24 @@ struct TunerSnapshot: Equatable {
     }
 }
 
-/// Loads mixtape glyphs for the widget and the offscreen preview renderer.
-/// Prefers a bundled PNG (MixtapeIcons/ in the extension) over the asset catalog,
-/// because Image("name") can fail to resolve from Assets.car at widget runtime.
-/// Cached in memory so multi-entry WidgetKit timelines read each PNG once.
+/// Loads and caches mixtape glyphs for the offscreen preview renderer.
 enum TunerArtwork {
     /// Set by the preview renderer, which has no compiled asset catalog.
     static var directory: URL?
     private static let cache = NSCache<NSString, NSImage>()
 
     static func image(named name: String) -> NSImage? {
-        let key = "\(directory?.path ?? "")::\(name)" as NSString
+        guard let directory else { return nil }
+        let url = directory.appendingPathComponent("\(name).png")
+        let key = url.path as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
-        if let image = loadImage(named: name) {
-            cache.setObject(image, forKey: key)
-            return image
-        }
-        return nil
-    }
-
-    private static func loadImage(named name: String) -> NSImage? {
-        if let directory {
-            let url = directory.appendingPathComponent("\(name).png")
-            if let image = NSImage(contentsOf: url) { return image }
-        }
-        let bundles: [Bundle] = [Bundle.main, Bundle(for: ArtworkToken.self)]
-        var seen = Set<ObjectIdentifier>()
-        for bundle in bundles where seen.insert(ObjectIdentifier(bundle)).inserted {
-            if let url = bundle.url(forResource: name, withExtension: "png", subdirectory: "MixtapeIcons"),
-               let image = NSImage(contentsOf: url) {
-                return image
-            }
-            if let url = bundle.url(forResource: name, withExtension: "png"),
-               let image = NSImage(contentsOf: url) {
-                return image
-            }
-            if let image = bundle.image(forResource: NSImage.Name(name)) {
-                return image
-            }
-        }
-        if let image = NSImage(named: name) { return image }
-        return nil
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
     }
 }
-
-private final class ArtworkToken {}
 
 // MARK: - Actions (URLs for the widget, inert when rendering previews)
 
@@ -304,19 +274,19 @@ struct TunerWidgetView: View {
 /// (origin top-left of the hardware unit), except where noted as dial-local.
 struct FaceplateLayout {
     /// The widget's continuous corner radius on macOS.
-    static let widgetCornerRadius: CGFloat = 22
+    static let widgetCornerRadius: CGFloat = 28
     /// A vertical or horizontal `Seam`: 1 pt groove + 0.5 pt lip.
     static let seamWidth: CGFloat = 1.5
     static let mixtapeStep = 360.0 / 16
     /// Minimum gap between neighbouring mixtape tap targets.
     static let mixtapeKeyGap: CGFloat = 0.5
     /// Inset from an outer rounded corner to keep LEDs and the AirPlay control
-    /// optically centered inside the 22 pt continuous corner radius.
-    static let cornerInset: CGFloat = 18
+    /// optically centered inside the outer bevel.
+    static let cornerInset: CGFloat = 21
     /// Square tap target for the AirPlay route picker button.
     static let airplayButtonSide: CGFloat = 24
     /// Height of the side-by-side NTS 1 / NTS 2 strip in the medium faceplate.
-    static let mediumButtonsHeight: CGFloat = 82
+    static let mediumButtonsHeight: CGFloat = 85
 
     let size: CGSize
     let family: WidgetFamily
@@ -326,12 +296,12 @@ struct FaceplateLayout {
         self.family = family
     }
 
-    /// Large: the top ~70.6% (250 pt of 354 pt) is the hardware faceplate,
+    /// Large: the top 70% is the hardware faceplate,
     /// leaving a roomy two-lane readout deck underneath.
     init(widgetSize: CGSize, family: WidgetFamily) {
         if family == .systemLarge {
             self.init(
-                size: CGSize(width: widgetSize.width, height: (widgetSize.height * 0.706).rounded()),
+                size: CGSize(width: widgetSize.width, height: (widgetSize.height * 0.70).rounded()),
                 family: family
             )
         } else {
@@ -366,7 +336,11 @@ struct FaceplateLayout {
 
     // Dial unit (dial-local)
 
-    var dialSide: CGFloat { min(dialFrame.width, dialFrame.height) }
+    var dialSide: CGFloat {
+        // Leave room for the corner controls when the medium dial plate narrows.
+        let cornerClearance = family == .systemMedium ? Self.cornerInset : 0
+        return min(dialFrame.width - cornerClearance, dialFrame.height)
+    }
     var dialScale: CGFloat { dialSide / 148 }
     var mixtapeIconSize: CGFloat { min(20, max(14.5, dialSide * 0.098)) }
 
@@ -446,29 +420,32 @@ struct ReadoutLayout: Equatable {
     let family: WidgetFamily
     /// Widget-space frame of the recessed box.
     let boxFrame: CGRect
+    let cornerRadii: RectangleCornerRadii
 
     /// Medium: the box sits under the channel buttons in the left column.
     /// Large: it fills the deck under the faceplate, inset 12 pt.
     init(widgetSize: CGSize, family: WidgetFamily) {
         self.family = family
         let faceplate = FaceplateLayout(widgetSize: widgetSize, family: family)
+        let inset: CGFloat = family == .systemLarge ? 12 : 8
+        let outerRadius = FaceplateLayout.widgetCornerRadius - inset
         if family == .systemLarge {
             let top = faceplate.size.height + FaceplateLayout.seamWidth
             let deck = CGRect(x: 0, y: top, width: widgetSize.width, height: max(0, widgetSize.height - top))
-            boxFrame = deck.insetBy(dx: 12, dy: 12)
+            boxFrame = deck.insetBy(dx: inset, dy: inset)
+            cornerRadii = RectangleCornerRadii(
+                topLeading: 10, bottomLeading: outerRadius, bottomTrailing: outerRadius, topTrailing: 10
+            )
         } else {
-            let area = faceplate.mediumReadoutFrame
-            boxFrame = CGRect(
-                x: area.minX + 8,
-                y: area.minY + 6,
-                width: max(0, area.width - 15),
-                height: max(0, area.height - 14)
+            boxFrame = faceplate.mediumReadoutFrame.insetBy(dx: inset, dy: inset)
+            cornerRadii = RectangleCornerRadii(
+                topLeading: 8, bottomLeading: outerRadius, bottomTrailing: 8, topTrailing: 8
             )
         }
     }
 
-    var cornerRadius: CGFloat { family == .systemLarge ? 10 : 12 }
-    var rowInset: CGFloat { family == .systemLarge ? 12 : 9 }
+    var rowInset: CGFloat { 12 }
+    var cueVerticalInset: CGFloat { family == .systemLarge ? 8 : 7 }
     var rowHeight: CGFloat { max(0, (boxFrame.height - Self.dividerHeight) / 2) }
     var titleFontSize: CGFloat { family == .systemLarge ? 12 : 9.5 }
     var titleFont: Font { .system(size: titleFontSize, weight: .medium) }
@@ -489,8 +466,8 @@ struct ReadoutLayout: Equatable {
     func overflows(_ title: String) -> Bool { titleWidth(title) > laneWidth }
 }
 
-/// Where the marquee is. Timeline entries advance `step`; offscreen renders
-/// pin `progress` (0...1 of one loop) and may force `reduceMotion`.
+/// Where the marquee is. Timeline entries advance `step`; the resting entry
+/// and offscreen renders pin `progress` (0...1 of one loop).
 struct MarqueePosition: Equatable, Sendable {
     var step: Int = 0
     var progress: Double? = nil
@@ -535,18 +512,20 @@ enum LiveMarquee {
     }
 }
 
-/// Timeline steps that drive the marquee. One entry when every title fits;
-/// otherwise one entry per `LiveMarquee.stepInterval` across the refresh
-/// window. Steps count from the reference date, so a reload continues the
-/// loop instead of restarting it. Every entry carries the same state, so
-/// stepping never touches playback.
-enum LiveMarqueeSchedule {
+/// Bound the amount of view content WidgetKit archives in a timeline.
+/// An overflowing title moves for one burst, then rests at its start until
+/// WidgetKit grants a reload.
+struct LiveMarqueeSchedule {
     static let refreshWindow: TimeInterval = 15 * 60
+    static let maxScrollingSteps = 30
 
     struct Step: Equatable, Sendable {
         let date: Date
-        let step: Int
+        let position: MarqueePosition
     }
+
+    let steps: [Step]
+    let nextRefresh: Date
 
     static func needsMotion(state: SharedPlayerState, widgetSize: CGSize, family: WidgetFamily) -> Bool {
         let layout = ReadoutLayout(widgetSize: widgetSize, family: family)
@@ -554,26 +533,20 @@ enum LiveMarqueeSchedule {
         return LiveLane.allCases.contains { layout.overflows(snapshot.laneItem(for: $0).title) }
     }
 
-    static func steps(
-        startingAt start: Date,
-        needsMotion: Bool,
-        interval: TimeInterval = LiveMarquee.stepInterval,
-        window: TimeInterval = refreshWindow
-    ) -> [Step] {
-        let interval = max(1, interval)
-        let first = Int((start.timeIntervalSinceReferenceDate / interval).rounded(.down))
-        guard needsMotion else { return [Step(date: start, step: first)] }
-
-        var result = [Step(date: start, step: first)]
-        var step = first + 1
-        var date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
-        let end = start.addingTimeInterval(window)
-        while date < end {
-            result.append(Step(date: date, step: step))
-            step += 1
-            date = Date(timeIntervalSinceReferenceDate: Double(step) * interval)
+    init(startingAt start: Date, needsMotion: Bool) {
+        guard needsMotion else {
+            steps = [Step(date: start, position: MarqueePosition())]
+            nextRefresh = start.addingTimeInterval(Self.refreshWindow)
+            return
         }
-        return result
+
+        let interval = LiveMarquee.stepInterval
+        let end = start.addingTimeInterval(Double(Self.maxScrollingSteps) * interval)
+        let scrolling = (0..<Self.maxScrollingSteps).map { step in
+            Step(date: start.addingTimeInterval(Double(step) * interval), position: MarqueePosition(step: step))
+        }
+        steps = scrolling + [Step(date: end, position: MarqueePosition(progress: 0))]
+        nextRefresh = end
     }
 }
 
@@ -1104,7 +1077,7 @@ private struct LiveReadout: View {
     let marquee: MarqueePosition
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
+        let shape = UnevenRoundedRectangle(cornerRadii: layout.cornerRadii, style: .continuous)
         VStack(spacing: 0) {
             LiveLaneRow(item: snapshot.laneItem(for: .nts1), actions: actions, layout: layout, marquee: marquee)
                 .frame(height: layout.rowHeight)
@@ -1154,11 +1127,11 @@ private struct LiveLaneRow: View {
             HStack(spacing: ReadoutLayout.cueSpacing) {
                 Capsule()
                     .fill(cue)
-                    .frame(width: ReadoutLayout.cueWidth, height: max(0, layout.rowHeight - (isLarge ? 16 : 10)))
+                    .frame(width: ReadoutLayout.cueWidth, height: max(0, layout.rowHeight - 2 * layout.cueVerticalInset))
                     .shadow(color: cue.opacity(item.isActive ? 0.85 : 0), radius: item.isActive ? 2.5 : 0)
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    MarqueeTitle(item: item, layout: layout, presentation: presentation, step: marquee.step)
+                    MarqueeTitle(item: item, layout: layout, presentation: presentation, position: marquee)
                     if isLarge, let detail = item.detail {
                         Text(detail)
                             .font(.system(size: 9))
@@ -1194,7 +1167,7 @@ private struct MarqueeTitle: View {
     let item: LiveLaneItem
     let layout: ReadoutLayout
     let presentation: LiveMarquee.Presentation
-    let step: Int
+    let position: MarqueePosition
 
     var body: some View {
         let color = item.isFallbackTitle ? Theme.muted : Theme.ink
@@ -1226,7 +1199,7 @@ private struct MarqueeTitle: View {
             .frame(width: layout.laneWidth, alignment: .leading)
             .clipped()
             .mask(edgeFade)
-            .animation(.linear(duration: LiveMarquee.stepInterval), value: step)
+            .animation(position.progress == nil ? .linear(duration: LiveMarquee.stepInterval) : nil, value: position.step)
         }
     }
 
@@ -1257,7 +1230,7 @@ struct StationIcon: View {
         if station.isLive {
             Circle()
                 .fill(station == .nts1 ? Theme.Hardware.redBowlBottom : Theme.Hardware.boneRim)
-        } else if let image = TunerArtwork.image(named: station.assetName) {
+        } else if TunerArtwork.directory != nil, let image = TunerArtwork.image(named: station.assetName) {
             Image(nsImage: image)
                 .resizable()
                 .renderingMode(.template)
