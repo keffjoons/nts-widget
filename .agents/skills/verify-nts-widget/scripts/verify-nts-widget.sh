@@ -32,38 +32,38 @@ EXPECTED_HARDWARE_PREVIEWS=(
 
 # Simplified faceplate with two permanent live lanes (PR #3).
 EXPECTED_TWO_LANE_PREVIEWS=(
-  "01-medium-nts1-playing.png:676:296"
-  "02-medium-nts2-playing.png:676:296"
-  "03-medium-mixtape-playing.png:676:296"
-  "04-medium-mixtape-paused.png:676:296"
-  "05-medium-idle.png:676:296"
-  "06-medium-short-titles.png:676:296"
-  "07-medium-long-and-missing.png:676:296"
-  "08-medium-reduce-motion.png:676:296"
-  "09-medium-mixtape-connecting.png:676:296"
-  "10-large-nts1-playing.png:676:708"
-  "11-large-nts2-playing.png:676:708"
-  "12-large-mixtape-playing.png:676:708"
-  "13-large-mixtape-paused.png:676:708"
-  "14-large-idle.png:676:708"
-  "15-large-long-and-missing.png:676:708"
-  "16-large-nts1-failed.png:676:708"
+  "01-medium-nts1-playing.png:688:328"
+  "02-medium-nts2-playing.png:688:328"
+  "03-medium-mixtape-playing.png:688:328"
+  "04-medium-mixtape-paused.png:688:328"
+  "05-medium-idle.png:688:328"
+  "06-medium-short-titles.png:688:328"
+  "07-medium-long-and-missing.png:688:328"
+  "08-medium-reduce-motion.png:688:328"
+  "09-medium-mixtape-connecting.png:688:328"
+  "10-large-nts1-playing.png:688:688"
+  "11-large-nts2-playing.png:688:688"
+  "12-large-mixtape-playing.png:688:688"
+  "13-large-mixtape-paused.png:688:688"
+  "14-large-idle.png:688:688"
+  "15-large-long-and-missing.png:688:688"
+  "16-large-nts1-failed.png:688:688"
 )
 
 # Right-to-left marquee scrub frames and looping GIFs for the two-lane layout.
 EXPECTED_TWO_LANE_MOTION=(
-  "medium-marquee-rtl-000.png:676:296"
-  "medium-marquee-rtl-025.png:676:296"
-  "medium-marquee-rtl-050.png:676:296"
-  "medium-marquee-rtl-075.png:676:296"
-  "medium-marquee-rtl-100.png:676:296"
-  "medium-marquee-rtl.gif:676:296"
-  "large-marquee-rtl-000.png:676:708"
-  "large-marquee-rtl-025.png:676:708"
-  "large-marquee-rtl-050.png:676:708"
-  "large-marquee-rtl-075.png:676:708"
-  "large-marquee-rtl-100.png:676:708"
-  "large-marquee-rtl.gif:676:708"
+  "medium-marquee-rtl-000.png:688:328"
+  "medium-marquee-rtl-025.png:688:328"
+  "medium-marquee-rtl-050.png:688:328"
+  "medium-marquee-rtl-075.png:688:328"
+  "medium-marquee-rtl-100.png:688:328"
+  "medium-marquee-rtl.gif:688:328"
+  "large-marquee-rtl-000.png:688:688"
+  "large-marquee-rtl-025.png:688:688"
+  "large-marquee-rtl-050.png:688:688"
+  "large-marquee-rtl-075.png:688:688"
+  "large-marquee-rtl-100.png:688:688"
+  "large-marquee-rtl.gif:688:688"
 )
 
 usage() {
@@ -425,7 +425,7 @@ cmd_render() {
           rest = substr($0, length(ENVIRON["GIF_LINE_PREFIX"]) + 1)
           if (rest ~ /^[0-9]+ frames\)$/) { sub(/ frames\)$/, "", rest); print rest }
         }' "$render_log")"
-      [[ "$frames" =~ ^[0-9]+$ && "$frames" -ge 8 ]] || die "$family-marquee-rtl.gif has '${frames:-no}' frames (need >= 8)"
+      [[ "$frames" == 32 ]] || die "$family-marquee-rtl.gif has '${frames:-no}' frames (need 32)"
       echo "$family marquee: seamless loop, $frames GIF frames"
     done
   fi

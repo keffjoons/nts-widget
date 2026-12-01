@@ -1,8 +1,8 @@
 // Desktop widget for NTS Radio (Shared/TunerChrome.swift). Playback lives in
 // the host app; controls are ntsradio:// links, see Shared/WidgetAction.swift.
 // Both live channels always show in the readout. When a title is wider than
-// its lane, the timeline carries one entry per marquee step across the
-// 15-minute refresh window (no timers or loops); otherwise it has one entry.
+// its lane, the timeline carries a short burst of marquee steps and a
+// resting entry; otherwise it has one entry.
 import SwiftUI
 import WidgetKit
 import os
@@ -10,7 +10,7 @@ import os
 struct NTSWidgetEntry: TimelineEntry {
     let date: Date
     let state: SharedPlayerState
-    var marqueeStep: Int = 0
+    var marquee = MarqueePosition()
 }
 
 struct NTSWidgetProvider: TimelineProvider {
@@ -33,12 +33,12 @@ struct NTSWidgetProvider: TimelineProvider {
             widgetSize: context.displaySize,
             family: context.family
         )
-        let entries = LiveMarqueeSchedule.steps(startingAt: now, needsMotion: needsMotion).map { step in
-            NTSWidgetEntry(date: step.date, state: loaded, marqueeStep: step.step)
+        let schedule = LiveMarqueeSchedule(startingAt: now, needsMotion: needsMotion)
+        let entries = schedule.steps.map { step in
+            NTSWidgetEntry(date: step.date, state: loaded, marquee: step.position)
         }
         logger.log("getTimeline isPlaying=\(loaded.isPlaying, privacy: .public) station=\(loaded.currentStation?.rawValue ?? "nil", privacy: .public) entries=\(entries.count, privacy: .public)")
-        let nextRefresh = now.addingTimeInterval(LiveMarqueeSchedule.refreshWindow)
-        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        completion(Timeline(entries: entries, policy: .after(schedule.nextRefresh)))
     }
 }
 
@@ -51,7 +51,7 @@ struct NTSWidgetEntryView: View {
             snapshot: .from(entry.state),
             family: family,
             actions: .widget,
-            marquee: MarqueePosition(step: entry.marqueeStep)
+            marquee: entry.marquee
         )
         .containerBackground(for: .widget) { Theme.ground }
     }
