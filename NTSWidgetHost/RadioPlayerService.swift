@@ -7,7 +7,7 @@ import WidgetKit
 
 @MainActor
 final class RadioPlayerService: ObservableObject, PlaybackControlling {
-    static let shared = RadioPlayerService()
+    static let shared = RadioPlayerService(soundEffects: HardwareSoundEffects.shared)
 
     @Published private(set) var state: SharedPlayerState
 
@@ -17,6 +17,10 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private let engine: RadioPlaybackEngine
     private let stateStore: SharedPlayerStateStoring
     private let widgetReloader: WidgetReloading
+    private let soundEffects: SoundEffectPlaying
+    private let marqueeSettleDelay: TimeInterval
+    private let marqueeSettleSleep: @MainActor (TimeInterval) async throws -> Void
+    nonisolated(unsafe) private var marqueeSettleTask: Task<Void, Never>?
     private var pendingStation: Station?
     private let now: @Sendable () -> Date
     /// The host's one metadata loop. `nonisolated(unsafe)` lets `deinit` cancel it.
@@ -39,16 +43,23 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         widgetReloader: WidgetReloading = WidgetReloader(),
         metadataService: NTSLiveMetadataFetching = NTSLiveMetadataService(),
         initialState: SharedPlayerState? = nil,
+        soundEffects: SoundEffectPlaying = NoopSoundEffects(),
+        marqueeSettleDelay: TimeInterval = 1.2,
+        marqueeSettleSleep: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         self.engine = engine
         self.stateStore = stateStore
         self.widgetReloader = widgetReloader
+        self.soundEffects = soundEffects
+        self.marqueeSettleDelay = marqueeSettleDelay
+        self.marqueeSettleSleep = marqueeSettleSleep
         self.now = now
         self.state = RadioPlayerService.launchState(
             initialState: initialState,
             stateStore: stateStore,
+            widgetReloader: widgetReloader,
             engine: engine
         )
         engine.setVolume(1.0)
@@ -73,6 +84,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
 
     deinit {
         metadataTask?.cancel()
+        marqueeSettleTask?.cancel()
     }
 
     /// How long to wait before re-fetching live metadata: until
@@ -102,6 +114,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private static func launchState(
         initialState: SharedPlayerState?,
         stateStore: SharedPlayerStateStoring,
+        widgetReloader: WidgetReloading,
         engine: RadioPlaybackEngine
     ) -> SharedPlayerState {
         if let initialState {
@@ -109,17 +122,23 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         }
 
         let persistedState = stateStore.load()
-        guard persistedState.isPlaying else {
+        guard persistedState.isPlaying || persistedState.deferMarquee else {
             return persistedState
         }
 
-        engine.pause()
         var pausedState = persistedState
-        pausedState.isPlaying = false
-        pausedState.statusText = "Paused"
-        pausedState.lastError = nil
+        if persistedState.isPlaying {
+            engine.pause()
+            pausedState.isPlaying = false
+            pausedState.statusText = "Paused"
+            pausedState.lastError = nil
+        }
+        pausedState.deferMarquee = false
         pausedState.updatedAt = .now
         stateStore.save(pausedState)
+        if persistedState.deferMarquee {
+            widgetReloader.reloadTimelines()
+        }
         return pausedState
     }
 
@@ -129,11 +148,10 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         if state.currentStation == station, state.isPlaying {
             return try await togglePlayback()
         }
+        marqueeSettleTask?.cancel()
+        marqueeSettleTask = nil
         pendingStation = station
         bumpPlaybackGeneration()
-        if !station.isLive {
-            state.dialedMixtape = station
-        }
 
         // Write the Connecting state up-front so the widget gets instant
         // feedback even before the engine callback arrives. Subsequent
@@ -144,6 +162,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             statusText: "Connecting \(station.displayName)",
             lastError: nil
         )
+        soundEffects.startTuningLoop()
 
         do {
             try engine.load(url: station.streamURL)
@@ -163,19 +182,40 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             // Bump before pausing so callbacks the engine emits from here on
             // belong to the paused generation.
             bumpPlaybackGeneration()
+            soundEffects.stopTuningLoop(playLock: false)
             engine.pause()
 
             applyWithMetadata(
                 currentStation: state.currentStation,
                 isPlaying: false,
                 statusText: "Paused",
-                lastError: nil
+                lastError: nil,
+                deferMarquee: true
             )
+            scheduleMarqueeSettle()
             return state
         }
 
         let station = state.currentStation ?? .nts1
         return try await play(station: station)
+    }
+
+    private func scheduleMarqueeSettle() {
+        marqueeSettleTask?.cancel()
+        marqueeSettleTask = Task { [weak self, marqueeSettleDelay, marqueeSettleSleep] in
+            do {
+                try await marqueeSettleSleep(marqueeSettleDelay)
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
+            guard let self, !self.state.isPlaying, self.state.deferMarquee else { return }
+            var settled = self.state
+            settled.deferMarquee = false
+            settled.updatedAt = .now
+            self.apply(settled)
+            self.marqueeSettleTask = nil
+        }
     }
 
     /// Steps the host player's volume from the widget thumbwheel.
@@ -204,6 +244,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             return
         case .connecting:
             let station = pendingStation ?? state.currentStation
+            soundEffects.startTuningLoop()
             applyWithMetadata(
                 currentStation: station,
                 isPlaying: true,
@@ -212,6 +253,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             )
         case .playing:
             let station = pendingStation ?? state.currentStation
+            soundEffects.stopTuningLoop(playLock: true)
             applyWithMetadata(
                 currentStation: station,
                 isPlaying: true,
@@ -219,6 +261,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 lastError: nil
             )
         case .paused:
+            soundEffects.stopTuningLoop(playLock: false)
             if !state.isPlaying, (state.lastError ?? "").isEmpty == false {
                 return
             }
@@ -227,9 +270,11 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
                 currentStation: state.currentStation,
                 isPlaying: false,
                 statusText: "Paused",
-                lastError: nil
+                lastError: nil,
+                deferMarquee: state.deferMarquee
             )
         case .failed(let message):
+            soundEffects.stopTuningLoop(playLock: false)
             bumpPlaybackGeneration()
             applyWithMetadata(
                 currentStation: state.currentStation,
@@ -243,6 +288,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private func transitionToError(_ error: Error) -> SharedPlayerState {
         logger.error("transitionToError message=\(error.localizedDescription, privacy: .public)")
         bumpPlaybackGeneration()
+        soundEffects.stopTuningLoop(playLock: false)
 
         applyWithMetadata(
             currentStation: state.currentStation,
@@ -273,6 +319,7 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
     private func isEquivalent(_ lhs: SharedPlayerState, _ rhs: SharedPlayerState) -> Bool {
         return lhs.currentStation == rhs.currentStation
             && lhs.isPlaying == rhs.isPlaying
+            && lhs.deferMarquee == rhs.deferMarquee
             && lhs.statusText == rhs.statusText
             && (lhs.lastError ?? "") == (rhs.lastError ?? "")
             && lhs.nts1NowTitle == rhs.nts1NowTitle
@@ -296,11 +343,13 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         currentStation: Station?,
         isPlaying: Bool,
         statusText: String,
-        lastError: String?
+        lastError: String?,
+        deferMarquee: Bool = false
     ) {
         var newState = state
         newState.currentStation = currentStation
         newState.isPlaying = isPlaying
+        newState.deferMarquee = deferMarquee
         newState.statusText = statusText
         newState.lastError = lastError
         newState.updatedAt = .now

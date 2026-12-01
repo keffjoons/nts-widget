@@ -148,6 +148,19 @@ struct PreviewRenderer {
         // same pixels as 0.0, which is what makes the loop seamless.
         let marqueeState = snapshot(.islandTime, dialed: .islandTime, ch1: longNTS1, ch2: nts2)
         for (name, family) in [("medium", WidgetFamily.systemMedium), ("large", .systemLarge)] {
+            let first = renderCGImage(card(family, marqueeState, MarqueePosition()))
+            let last = renderCGImage(card(
+                family,
+                marqueeState,
+                MarqueePosition(step: LiveMarqueeSchedule.maxScrollingSteps)
+            ))
+            guard let firstPixels = first.dataProvider?.data, let lastPixels = last.dataProvider?.data,
+                  firstPixels == lastPixels else {
+                fputs("\(name) marquee burst endpoints render different pixels\n", stderr)
+                exit(1)
+            }
+            print("\(name) marquee burst endpoints: identical pixels")
+
             for (tag, progress) in [("000", 0.0), ("025", 0.25), ("050", 0.5), ("075", 0.75), ("100", 1.0)] {
                 write(card(family, marqueeState, MarqueePosition(progress: progress)), "\(motionDir)/\(name)-marquee-rtl-\(tag).png")
             }

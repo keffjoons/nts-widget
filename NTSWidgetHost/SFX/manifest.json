@@ -73,6 +73,22 @@
       "rms_dbfs": -25.01,
       "bytes": 11780,
       "sha256": "282de2b149e25112aabfcf8ca992e644c8e6402c60d811344896bb92461da98a"
+    },
+    {
+      "file": "tuner_loop.caf",
+      "prompt": "Warm vintage analog FM radio dial tuning static bed with a subtle drifting frequency sweep between stations. Cozy, smooth lo-fi hi-fi texture at an even level, with no voices, music, harsh screeching, or sudden clicks.",
+      "generation_duration_seconds": 3.8,
+      "prompt_influence": 0.65,
+      "mastered_duration_seconds": 2.4,
+      "onset_ms": 0.0,
+      "peak_dbfs": -14.03,
+      "peak_ms": 1482.042,
+      "rms_dbfs": -26.0,
+      "bytes": 65330,
+      "sha256": "133536cc8959cd044371952e9aeeb9d488a3f2af789454d650593ba9231eb957",
+      "loop": true,
+      "crossfade_ms": 250,
+      "seam_delta": 0.022308
     }
   ]
 }
