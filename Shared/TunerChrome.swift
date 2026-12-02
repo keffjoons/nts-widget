@@ -827,7 +827,7 @@ enum DialMotion {
     }
 }
 
-/// The big knurled jog-wheel sitting in its recessed well, with the ▲ pointer
+/// The big knurled jog-wheel sitting in its recessed well, with the radial index line
 /// on the dialed mixtape and the brushed-silver play/pause cap in the middle.
 private struct JogWheel: View {
     let snapshot: TunerSnapshot
@@ -837,7 +837,9 @@ private struct JogWheel: View {
     var body: some View {
         let diameter = radius * 2
         let knurl = max(2.5, diameter * 0.035)
-        let pointer = diameter * 0.075
+        let pointerWidth = max(1.75, diameter * 0.019)
+        let pointerLength = diameter * 0.135
+        let pointerInset = knurl * 1.15
         let cap = diameter * 0.3
         let angle = Angle.degrees(Double(snapshot.dialStepOffset) * 22.5)
         let turn = Animation.snappy(duration: DialMotion.duration(forSteps: snapshot.lastDialTurnSteps), extraBounce: 0.05)
@@ -891,10 +893,10 @@ private struct JogWheel: View {
             .compositingGroup()
             .shadow(color: .black.opacity(0.6), radius: diameter * 0.04, x: diameter * 0.015, y: diameter * 0.03)
 
-            PointerTriangle()
+            Capsule()
                 .fill(Theme.Hardware.badge)
-                .frame(width: pointer, height: pointer * 0.87)
-                .offset(y: -(radius - knurl - pointer * 0.9))
+                .frame(width: pointerWidth, height: pointerLength)
+                .offset(y: -(radius - knurl - pointerInset - pointerLength / 2))
                 .rotationEffect(angle)
                 .animation(turn, value: snapshot.dialStepOffset)
                 .accessibilityHidden(true)
@@ -935,17 +937,6 @@ private struct KnurlTeeth: Shape {
             path.addLine(to: point(inner, b))
             path.closeSubpath()
         }
-        return path
-    }
-}
-
-private struct PointerTriangle: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.closeSubpath()
         return path
     }
 }
