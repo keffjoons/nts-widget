@@ -46,6 +46,10 @@ USAGE
   esac
 done
 
+if [[ -n "$NOTARY_PROFILE" && "$SIGN_IDENTITY" == "-" ]]; then
+  die "--notary-profile requires a non-ad-hoc --sign-identity"
+fi
+
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 XB="$DEVELOPER_DIR/usr/bin/xcodebuild"
 [[ -x "$XB" ]] || die "Xcode not found at $DEVELOPER_DIR"
@@ -72,6 +76,8 @@ APP_SRC="$DERIVED/Build/Products/Release/NTSWidgetHost.app"
 APP_DST="$DMG_STAGE/NTS Radio.app"
 APEX="$APP_DST/Contents/PlugIns/NTSWidgetExtension.appex"
 
+# The project uses manual signing with an empty development team. Build ad hoc
+# with Xcode, then apply the release identity explicitly with codesign.
 BUILD_ARGS=(
   -project NTSWidgetHost.xcodeproj
   -scheme NTSWidgetHost
@@ -80,7 +86,7 @@ BUILD_ARGS=(
   -destination 'generic/platform=macOS'
   'ARCHS=arm64 x86_64'
   ONLY_ACTIVE_ARCH=NO
-  "CODE_SIGN_IDENTITY=$SIGN_IDENTITY"
+  "CODE_SIGN_IDENTITY=-"
 )
 
 if [[ -z "$VERSION" ]]; then
