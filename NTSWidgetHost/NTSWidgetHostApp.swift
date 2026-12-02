@@ -14,6 +14,16 @@ import Combine
 import MediaPlayer
 #endif
 
+enum FirstLaunchSetupPolicy {
+    static func shouldPresentOnLaunch(isTest: Bool, skipEnv: Bool, receivedURL: Bool, hasShownBefore: Bool) -> Bool {
+        shouldPresentOnReopen(isTest: isTest, skipEnv: skipEnv) && !receivedURL && !hasShownBefore
+    }
+
+    static func shouldPresentOnReopen(isTest: Bool, skipEnv: Bool) -> Bool {
+        !isTest && !skipEnv
+    }
+}
+
 @MainActor
 @main
 struct NTSWidgetHostApp: App {
@@ -38,17 +48,26 @@ struct NTSWidgetHostApp: App {
             return
         }
 
+        #if canImport(AppKit)
+        // LSUIElement hides the app from the Dock/Cmd-Tab; .accessory keeps it
+        // eligible to handle WidgetKit App Intents while running in the background.
+        NSApplication.shared.setActivationPolicy(.accessory)
+        #endif
+
+        // A staged release shares the installed app's bundle ID. Keep its launch
+        // check out of the widget's state file and the system Now Playing session.
+        if ProcessInfo.processInfo.environment["NTS_RELEASE_SMOKE_TEST"] == "1" {
+            mediaControls = nil
+            logger.log("host services skipped for release launch check")
+            return
+        }
+
         let service = RadioPlayerService.shared
         PlaybackControllerLocator.controller = service
         #if canImport(MediaPlayer)
         mediaControls = HostMediaControls(service: service)
         #else
         mediaControls = nil
-        #endif
-        #if canImport(AppKit)
-        // LSUIElement hides the app from the Dock/Cmd-Tab; .accessory keeps it
-        // eligible to handle WidgetKit App Intents without presenting UI.
-        NSApplication.shared.setActivationPolicy(.accessory)
         #endif
 
         logger.log("host app ready controller=RadioPlayerService")
@@ -66,11 +85,17 @@ struct NTSWidgetHostApp: App {
 /// player. See `WidgetAction` for why the widget uses links and not App Intents.
 @MainActor
 final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
+    private static let didShowSetupKey = "didShowFirstLaunchSetup"
+
     private let logger = Logger(subsystem: "com.calebsmiler.NTSWidget", category: "WidgetActionURLHandler")
     private let controller: @MainActor () -> PlaybackControlling
     private let presentAirPlay: @MainActor () -> Void
     private let soundEffects: SoundEffectPlaying
     private let currentState: @MainActor () -> SharedPlayerState
+    private let isTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    private let skipSetupPrompt = ProcessInfo.processInfo.environment["NTS_SKIP_SETUP_PROMPT"] == "1"
+    private var receivedURLOnLaunch = false
+    private var isPresentingSetupAlert = false
 
     /// Used by `NSApplicationDelegateAdaptor`: drives the host-owned player.
     override init() {
@@ -104,7 +129,51 @@ final class WidgetActionURLHandler: NSObject, NSApplicationDelegate {
         super.init()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, FirstLaunchSetupPolicy.shouldPresentOnLaunch(
+                isTest: self.isTest,
+                skipEnv: self.skipSetupPrompt,
+                receivedURL: self.receivedURLOnLaunch,
+                hasShownBefore: UserDefaults.standard.bool(forKey: Self.didShowSetupKey)
+            ) else { return }
+
+            self.presentSetupAlert()
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !isPresentingSetupAlert,
+              FirstLaunchSetupPolicy.shouldPresentOnReopen(isTest: isTest, skipEnv: skipSetupPrompt) else {
+            return false
+        }
+        DispatchQueue.main.async { [weak self] in self?.presentSetupAlert() }
+        return false
+    }
+
+    private func presentSetupAlert() {
+        guard !isPresentingSetupAlert else { return }
+        isPresentingSetupAlert = true
+        defer { isPresentingSetupAlert = false }
+        UserDefaults.standard.set(true, forKey: Self.didShowSetupKey)
+
+        let alert = NSAlert()
+        alert.icon = NSApp.applicationIconImage
+        alert.messageText = "NTS Radio is ready"
+        alert.informativeText = """
+            1. Right-click anywhere on your Desktop.
+            2. Choose “Edit Widgets…”
+            3. Search for “NTS” and add Medium or Large.
+
+            NTS Radio stays running quietly in the background with no Dock icon.
+            """
+        alert.addButton(withTitle: "Done")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
+        receivedURLOnLaunch = true
         for url in urls {
             guard let action = WidgetAction(url: url) else {
                 logger.error("ignoring unrecognized url=\(url.absoluteString, privacy: .public)")

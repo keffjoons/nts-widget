@@ -1,6 +1,38 @@
 import XCTest
 @testable import NTSWidgetHost
 
+final class FirstLaunchSetupPolicyTests: XCTestCase {
+    func testLaunchOnlyPresentsForFirstDirectLaunchOutsideTests() {
+        let flags = [false, true]
+        for isTest in flags {
+            for skipEnv in flags {
+                for receivedURL in flags {
+                    for hasShownBefore in flags {
+                        let presents = FirstLaunchSetupPolicy.shouldPresentOnLaunch(
+                            isTest: isTest,
+                            skipEnv: skipEnv,
+                            receivedURL: receivedURL,
+                            hasShownBefore: hasShownBefore
+                        )
+                        XCTAssertEqual(
+                            presents,
+                            [isTest, skipEnv, receivedURL, hasShownBefore] == [false, false, false, false],
+                            "isTest=\(isTest) skipEnv=\(skipEnv) receivedURL=\(receivedURL) hasShownBefore=\(hasShownBefore)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    func testReopenHonorsTestAndEnvironmentOptOuts() {
+        XCTAssertTrue(FirstLaunchSetupPolicy.shouldPresentOnReopen(isTest: false, skipEnv: false))
+        XCTAssertFalse(FirstLaunchSetupPolicy.shouldPresentOnReopen(isTest: true, skipEnv: false))
+        XCTAssertFalse(FirstLaunchSetupPolicy.shouldPresentOnReopen(isTest: false, skipEnv: true))
+        XCTAssertFalse(FirstLaunchSetupPolicy.shouldPresentOnReopen(isTest: true, skipEnv: true))
+    }
+}
+
 final class IntentTests: XCTestCase {
     func testIntentsRemainHostRoutedForDurablePlayback() {
         XCTAssertTrue(PlayStationIntent.openAppWhenRun)
