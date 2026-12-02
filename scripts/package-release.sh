@@ -1,238 +1,275 @@
 #!/usr/bin/env bash
-# Build a downloadable Release zip for GitHub Releases (unsigned / ad-hoc).
-# Usage:
-#   ./scripts/package-release.sh              # build dist/NTS-macOS-Widget-<version>.zip
-#   ./scripts/package-release.sh 1.0.1        # set version explicitly
-#   ./scripts/package-release.sh --publish    # build + create GitHub release from VERSION
-#   ./scripts/package-release.sh 1.0.1 --publish
-
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-XB="$DEVELOPER_DIR/usr/bin/xcodebuild"
-
-if [[ ! -x "$XB" ]]; then
-  echo "error: Xcode not found at $DEVELOPER_DIR" >&2
-  echo "Install Xcode or set DEVELOPER_DIR." >&2
+die() {
+  echo "error: $*" >&2
   exit 1
-fi
+}
 
 PUBLISH=0
 VERSION=""
-for arg in "$@"; do
-  case "$arg" in
-    --publish) PUBLISH=1 ;;
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --sign-identity|--notary-profile)
+      [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 needs a value"
+      if [[ "$1" == --sign-identity ]]; then
+        SIGN_IDENTITY="$2"
+      else
+        NOTARY_PROFILE="$2"
+      fi
+      shift 2
+      ;;
+    --publish) PUBLISH=1; shift ;;
     -h|--help)
-      sed -n '2,8p' "$0"
+      cat <<'USAGE'
+Usage: ./scripts/package-release.sh [version] [--sign-identity IDENTITY]
+                                    [--notary-profile PROFILE] [--publish]
+
+Build a universal macOS disk image in dist/. Version defaults to the host's
+Release MARKETING_VERSION. Signing defaults to SIGN_IDENTITY or "-" (ad hoc).
+Developer ID builds can use NOTARY_PROFILE or --notary-profile to notarize.
+--publish uploads the disk image to the GitHub release for v<version>.
+USAGE
       exit 0
       ;;
+    -*) die "unknown option: $1" ;;
     *)
-      if [[ -n "$VERSION" ]]; then
-        echo "error: unexpected argument: $arg" >&2
-        exit 1
-      fi
-      VERSION="$arg"
+      [[ -z "$VERSION" && -n "$1" ]] || die "unexpected argument: $1"
+      VERSION="$1"
+      shift
       ;;
   esac
 done
 
-if [[ -z "$VERSION" ]]; then
-  VERSION="$(
-    "$XB" -project NTSWidgetHost.xcodeproj -scheme NTSWidgetHost -showBuildSettings 2>/dev/null \
-      | awk -F' = ' '/MARKETING_VERSION/ { print $2; exit }'
-  )"
-  VERSION="${VERSION:-1.0.0}"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+XB="$DEVELOPER_DIR/usr/bin/xcodebuild"
+[[ -x "$XB" ]] || die "Xcode not found at $DEVELOPER_DIR"
+if [[ "$PUBLISH" -eq 1 ]]; then
+  command -v gh >/dev/null 2>&1 || die "gh CLI required for --publish"
 fi
 
-# Normalize: accept 1.0 or v1.0.0
-VERSION="${VERSION#v}"
-TAG="v${VERSION}"
-PRODUCT_NAME="NTS-macOS-Widget"
-ZIP_NAME="${PRODUCT_NAME}-${VERSION}.zip"
-DERIVED="$ROOT/build/DerivedData"
-DIST="$ROOT/dist"
-STAGE="$DIST/stage"
+WORK="$(mktemp -d /tmp/nts-widget-release.XXXXXX)"
+cleanup() {
+  python3 - "$WORK" <<'PY'
+import shutil
+import sys
+
+shutil.rmtree(sys.argv[1])
+PY
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+DERIVED="$WORK/DerivedData"
+DMG_STAGE="$WORK/stage"
 APP_SRC="$DERIVED/Build/Products/Release/NTSWidgetHost.app"
-APP_DST="$STAGE/NTS Radio.app"
-
-echo "==> Building universal Release ${TAG}"
-rm -rf "$DERIVED"
-"$XB" \
-  -project NTSWidgetHost.xcodeproj \
-  -scheme NTSWidgetHost \
-  -configuration Release \
-  -derivedDataPath "$DERIVED" \
-  -destination 'generic/platform=macOS' \
-  -allowProvisioningUpdates \
-  ONLY_ACTIVE_ARCH=NO \
-  ARCHS='arm64 x86_64' \
-  build
-
-if [[ ! -d "$APP_SRC" ]]; then
-  echo "error: expected app missing: $APP_SRC" >&2
-  exit 1
-fi
-
-echo "==> Staging and ad-hoc signing for distribution"
-rm -rf "$STAGE" "$DIST/$ZIP_NAME"
-mkdir -p "$STAGE"
-
-# Friendlier Finder name; bundle id stays com.calebsmiler.NTSWidget
-ditto "$APP_SRC" "$APP_DST"
-
+APP_DST="$DMG_STAGE/NTS Radio.app"
 APEX="$APP_DST/Contents/PlugIns/NTSWidgetExtension.appex"
 
-# Ship with NO entitlements and NO embedded provisioning profile.
-#
-# This project is signed by a free Apple team, whose provisioning profiles are
-# valid for 7 days. A restricted entitlement (App Sandbox, application-groups,
-# keychain-access-groups, application-identifier) is only authorized by a
-# profile, so re-signing ad-hoc while *preserving* those entitlements — which
-# this script used to do — produces a build that AMFI refuses to spawn once the
-# profile expires. Downloaders of 1.0.1 got a widget that went black after a
-# week. Empty entitlements keep an ad-hoc build launchable indefinitely.
-#
-# The two targets are signed asymmetrically:
-#   - host  : no entitlements at all (unsandboxed, so it can write the shared
-#             state file into the extension's container)
-#   - appex : com.apple.security.app-sandbox ONLY. This one is mandatory —
-#             macOS refuses to register an unsandboxed app extension, and an
-#             unregistered widget renders as an empty black rectangle. Plain
-#             app-sandbox needs no profile, so it is expiry-safe.
-HOST_ENTS="$(mktemp -t nts-host-ents).plist"
-APEX_ENTS="$(mktemp -t nts-appex-ents).plist"
-cleanup() { rm -f "$HOST_ENTS" "$APEX_ENTS"; }
-trap cleanup EXIT
-cat > "$HOST_ENTS" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict/></plist>
-PLIST
-cat > "$APEX_ENTS" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-	<key>com.apple.security.app-sandbox</key><true/>
-</dict></plist>
-PLIST
-
-find "$APP_DST" -name embedded.provisionprofile -delete
-
-# Inner-to-outer: re-signing the appex invalidates the host signature.
-codesign --force --sign - --entitlements "$APEX_ENTS" --timestamp=none "$APEX"
-codesign --force --sign - --entitlements "$HOST_ENTS" --timestamp=none "$APP_DST"
-codesign --verify --deep "$APP_DST"
-
-# Fail the build rather than ship another self-expiring release.
-if find "$APP_DST" -name embedded.provisionprofile | grep -q .; then
-  echo "error: embedded provisioning profile survived packaging" >&2
-  exit 1
-fi
-# Profile-dependent entitlements are what expire; app-sandbox is not one.
-for target in "$APP_DST" "$APEX"; do
-  if codesign -d --entitlements :- "$target" 2>/dev/null \
-      | grep -qE 'application-identifier|keychain-access-groups|application-groups'; then
-    echo "error: profile-dependent entitlement present in $target — build will stop launching when a profile expires" >&2
-    exit 1
-  fi
-done
-
-# Conversely, the extension MUST stay sandboxed or macOS will not register it
-# and the widget renders blank.
-if ! codesign -d --entitlements :- "$APEX" 2>/dev/null | grep -q 'app-sandbox'; then
-  echo "error: widget extension is not sandboxed — macOS will refuse to register it" >&2
-  exit 1
-fi
-
-# The staged app must actually start; a spawn failure here is the exact
-# symptom users saw as a blank black widget.
-"$APP_DST/Contents/MacOS/NTSWidgetHost" & SMOKE_PID=$!
-sleep 3
-if ! kill -0 "$SMOKE_PID" 2>/dev/null; then
-  echo "error: staged app failed to launch — refusing to package" >&2
-  exit 1
-fi
-echo "    launch smoke test passed"
-kill "$SMOKE_PID" 2>/dev/null || true
-wait "$SMOKE_PID" 2>/dev/null || true
-
-cat > "$STAGE/How to install.txt" <<'EOF'
-NTS macOS Widget — install
-
-1. Drag "NTS Radio" into your Applications folder.
-2. Open it once (you may need to right-click → Open the first time).
-3. If macOS says it cannot check for malicious software:
-   - Open System Settings → Privacy & Security
-   - Scroll to the message about "NTS Radio" and click Open Anyway
-   - Confirm Open
-4. Add the widget:
-   - Right-click the desktop → Edit Widgets
-   - Search for "NTS" and add it
-5. Keep "NTS Radio" running in the background while you use the widget
-   (it has no Dock icon; quit it from Activity Monitor if needed).
-
-This build is not notarized by Apple. That is expected for this free distribution.
-Requires macOS 14 or later.
-EOF
-
-echo "==> Creating $DIST/$ZIP_NAME"
-mkdir -p "$DIST"
-rm -f "$DIST/$ZIP_NAME"
-# Zip stage *contents* (app + install note), not a wrapping "stage/" folder.
-# ditto preserves macOS app-bundle metadata better than zip(1) alone.
-(
-  cd "$STAGE"
-  ditto -c -k --sequesterRsrc --keepParent "NTS Radio.app" "$DIST/$ZIP_NAME"
-  zip -q -j "$DIST/$ZIP_NAME" "How to install.txt"
+BUILD_ARGS=(
+  -project NTSWidgetHost.xcodeproj
+  -scheme NTSWidgetHost
+  -configuration Release
+  -derivedDataPath "$DERIVED"
+  -destination 'generic/platform=macOS'
+  'ARCHS=arm64 x86_64'
+  ONLY_ACTIVE_ARCH=NO
+  "CODE_SIGN_IDENTITY=$SIGN_IDENTITY"
 )
 
-# Drop quarantine on the local artifact so you can smoke-test it
-xattr -cr "$DIST/$ZIP_NAME" 2>/dev/null || true
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(
+    "$XB" "${BUILD_ARGS[@]}" -showBuildSettings -json |
+      python3 -c 'import json, sys; print(next(target["buildSettings"]["MARKETING_VERSION"] for target in json.load(sys.stdin) if target["target"] == "NTSWidgetHost"))'
+  )"
+fi
+VERSION="${VERSION#v}"
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}([-+][0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
+  die "invalid version: $VERSION"
+TAG="v$VERSION"
+DMG_NAME="NTS-Radio-$VERSION.dmg"
+DMG_PATH="$WORK/$DMG_NAME"
+DIST="$ROOT/dist"
 
-echo
-echo "Done: $DIST/$ZIP_NAME"
-lipo -info "$APP_DST/Contents/MacOS/NTSWidgetHost" || true
-ls -lh "$DIST/$ZIP_NAME"
+echo "==> Building universal Release $TAG"
+"$XB" "${BUILD_ARGS[@]}" "MARKETING_VERSION=$VERSION" build
+[[ -d "$APP_SRC" ]] || die "built app missing: $APP_SRC"
+
+echo "==> Staging and signing the app"
+mkdir -p "$DMG_STAGE"
+ditto "$APP_SRC" "$APP_DST"
+find "$APP_DST" \( -name '*.provisionprofile' -o -name '*.mobileprovision' \) -type f -delete
+
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  SIGN_ARGS=(--force --sign - --timestamp=none)
+else
+  SIGN_ARGS=(--force --sign "$SIGN_IDENTITY" --options runtime --timestamp)
+fi
+
+# Sign the extension before its enclosing host. Use the project entitlements.
+codesign "${SIGN_ARGS[@]}" --entitlements NTSWidgetExtension/NTSWidgetExtension.entitlements "$APEX"
+codesign "${SIGN_ARGS[@]}" --entitlements NTSWidgetHost/NTSWidgetHost.entitlements "$APP_DST"
+codesign --verify --deep --strict --verbose=2 "$APP_DST"
+
+echo "==> Verifying staged bundles"
+lipo -info "$APP_DST/Contents/MacOS/NTSWidgetHost"
+lipo -info "$APEX/Contents/MacOS/NTSWidgetExtension"
+python3 - "$APP_DST" "$APEX" <<'PY'
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+
+host, extension = map(Path, sys.argv[1:])
+architectures = {"arm64", "x86_64"}
+
+
+def check(condition, message):
+    if not condition:
+        sys.exit(f"error: {message}")
+
+
+bundles = (
+    (host, "NTSWidgetHost", {}),
+    (extension, "NTSWidgetExtension", {"com.apple.security.app-sandbox": True}),
+)
+for bundle, executable, expected in bundles:
+    binary = bundle / "Contents/MacOS" / executable
+    slices = subprocess.check_output(["lipo", "-archs", binary], text=True).split()
+    check(set(slices) == architectures, f"{bundle.name} has unexpected architectures: {slices}")
+
+    for arch in sorted(architectures):
+        entitlements = subprocess.check_output(
+            ["codesign", "--display", "--architecture", arch, "--xml", "--entitlements", "-", bundle],
+        )
+        actual = plistlib.loads(entitlements) if entitlements else {}
+        check(actual == expected, f"{bundle.name} ({arch}) has unexpected entitlements: {actual}")
+        # Python considers a boolean equal to the integer 1. Require a plist boolean.
+        if expected:
+            check(actual["com.apple.security.app-sandbox"] is True, "sandbox entitlement is not true")
+        print(f"{bundle.name} ({arch}) entitlements: {actual}")
+
+    resources = bundle / "Contents/Resources"
+    for name in ("DepartureMono-Regular.otf", "OFL.txt", "Assets.car"):
+        files = list(resources.rglob(name))
+        check(any(file.is_file() and file.stat().st_size for file in files), f"{bundle.name} missing {name}")
+
+profiles = [path for path in host.rglob("*") if path.suffix in {".provisionprofile", ".mobileprovision"}]
+check(not profiles, f"embedded provisioning profiles: {profiles}")
+print("Provisioning profiles: 0")
+
+host_audio = [path for path in host.rglob("*.caf") if path.is_file() and extension not in path.parents]
+extension_audio = [path for path in extension.rglob("*.caf") if path.is_file()]
+manifest = host / "Contents/Resources/SFX/manifest.json"
+check(len(host_audio) == 7 and all(path.stat().st_size for path in host_audio), f"expected seven host CAFs, got {len(host_audio)}")
+check(manifest.is_file() and manifest.stat().st_size, "host missing SFX/manifest.json")
+check(not extension_audio, f"expected zero extension CAFs, got {len(extension_audio)}")
+print("SFX: 7 host CAFs and manifest, 0 extension CAFs")
+print("Both bundles contain Departure Mono, OFL.txt and Assets.car")
+PY
+
+echo "==> Starting the staged host for 3 seconds"
+NTS_SKIP_SETUP_PROMPT=1 NTS_RELEASE_SMOKE_TEST=1 python3 - "$APP_DST/Contents/MacOS/NTSWidgetHost" "$WORK" <<'PY'
+import subprocess
+import sys
+
+with subprocess.Popen([sys.argv[1]], cwd=sys.argv[2]) as host:
+    try:
+        status = host.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        print("Staged launch smoke test passed")
+    else:
+        sys.exit(f"error: staged host exited during launch (status {status})")
+    finally:
+        if host.poll() is None:
+            host.terminate()
+            try:
+                host.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                host.kill()
+                host.wait()
+PY
+
+ln -s /Applications "$DMG_STAGE/Applications"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  GATEKEEPER='This build uses an ad-hoc signature and is not notarized. If macOS blocks the app, see System Settings → Privacy & Security → Open Anyway.'
+elif [[ -n "$NOTARY_PROFILE" ]]; then
+  GATEKEEPER='This build is Developer ID signed and notarized by Apple.'
+else
+  GATEKEEPER='This build is Developer ID signed and is not notarized. If macOS blocks the app, see System Settings → Privacy & Security → Open Anyway.'
+fi
+
+cat > "$DMG_STAGE/How to install.txt" <<EOF
+NTS Radio for macOS
+
+1. Drag NTS Radio onto Applications.
+2. Open NTS Radio from Applications once.
+3. Right-click the Desktop, choose Edit Widgets…, and search for NTS.
+   Add the Medium or Large widget.
+
+NTS Radio stays running in the background with no Dock icon.
+Requires macOS 14 or later on an Apple Silicon or Intel Mac.
+
+$GATEKEEPER
+EOF
+
+echo "==> Creating $DMG_NAME"
+CREATED_DMG="$WORK/created-$DMG_NAME"
+hdiutil create -volname "NTS Radio" -srcfolder "$DMG_STAGE" -ov -format UDZO "$CREATED_DMG"
+# The disk image helper can keep a lock on the inode after create exits.
+# Copy the image so signing and mounting the published file can start immediately.
+cp -p "$CREATED_DMG" "$DMG_PATH"
+
+if [[ "$SIGN_IDENTITY" != "-" ]]; then
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp "$DMG_PATH"
+  codesign --verify --strict "$DMG_PATH"
+  if [[ -n "$NOTARY_PROFILE" ]]; then
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_PATH"
+    xcrun stapler validate "$DMG_PATH"
+    spctl --assess --type open --context context:primary-signature -v "$DMG_PATH"
+  fi
+fi
+
+mkdir -p "$DIST"
+mv -f "$DMG_PATH" "$DIST/$DMG_NAME"
+echo "Done: $DIST/$DMG_NAME"
+ls -lh "$DIST/$DMG_NAME"
 
 if [[ "$PUBLISH" -eq 1 ]]; then
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "error: gh CLI required for --publish" >&2
-    exit 1
-  fi
-  echo "==> Publishing GitHub release ${TAG}"
-  NOTES="$(mktemp -t nts-release-notes)"
+  echo "==> Publishing GitHub release $TAG"
+  NOTES="$WORK/release-notes.md"
   cat > "$NOTES" <<EOF
-## NTS macOS Widget ${VERSION}
+## NTS Radio $VERSION
 
-Desktop widget for NTS 1 / NTS 2 with play/pause.
+A hardware-inspired macOS desktop widget for NTS 1, NTS 2 and all 16 Infinite
+Mixtapes. Medium and Large widgets feature live show details, a knurled jog
+wheel with center-cap play/pause, tactile sound effects and a per-app AirPlay
+output picker.
 
 ### Install
-1. Download **${ZIP_NAME}** below
-2. Unzip, drag **NTS Radio** to Applications
-3. Right-click → **Open** the first time (see Gatekeeper note)
-4. Desktop → Edit Widgets → add **NTS**
 
-### Gatekeeper
-This build is not notarized. On first launch macOS may block it. Use **Privacy & Security → Open Anyway**, or right-click → Open.
+1. Download and open **$DMG_NAME**, then drag **NTS Radio** onto **Applications**.
+2. Open **NTS Radio** from Applications once.
+3. Right-click your Desktop, choose **Edit Widgets…**, and add **NTS** in Medium or Large.
 
-### Requirements
-- macOS 14+
-- Apple Silicon or Intel Mac
+$GATEKEEPER
 
-Unofficial fan project — not affiliated with NTS.
+Requires macOS 14 or later on an Apple Silicon or Intel Mac.
+Unofficial NTS fan project.
 EOF
   if gh release view "$TAG" >/dev/null 2>&1; then
-    gh release upload "$TAG" "$DIST/$ZIP_NAME" --clobber
-    echo "Uploaded asset to existing release ${TAG}"
+    gh release upload "$TAG" "$DIST/$DMG_NAME" --clobber
+    gh release edit "$TAG" --notes-file "$NOTES"
   else
-    gh release create "$TAG" "$DIST/$ZIP_NAME" \
-      --title "NTS macOS Widget ${VERSION}" \
-      --notes-file "$NOTES"
+    gh release create "$TAG" "$DIST/$DMG_NAME" \
+      --target "$(git rev-parse HEAD)" --title "NTS Radio $VERSION" --notes-file "$NOTES"
   fi
-  rm -f "$NOTES"
-  echo "Release URL:"
   gh release view "$TAG" --json url -q .url
 fi
