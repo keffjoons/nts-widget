@@ -491,7 +491,8 @@ struct ReadoutLayout: Equatable {
 
     var rowInset: CGFloat { family == .systemLarge ? 12 : 9 }
     var cueDiameter: CGFloat { family == .systemLarge ? 6.5 : 5.5 }
-    var rowHeight: CGFloat { max(0, boxFrame.height / 2) }
+    var verticalInset: CGFloat { family == .systemLarge ? 4.5 : 6.0 }
+    var rowHeight: CGFloat { max(0, (boxFrame.height - 2 * verticalInset) / 2) }
     var titleFontSize: CGFloat { family == .systemLarge ? 11 : 8 }
     var detailFontSize: CGFloat { family == .systemLarge ? 9 : 7 }
 
@@ -997,6 +998,7 @@ private struct LiveReadout: View {
             LiveLaneRow(item: snapshot.laneItem(for: .nts2), actions: actions, layout: layout)
                 .frame(height: layout.rowHeight)
         }
+        .padding(.vertical, layout.verticalInset)
         .frame(width: layout.boxFrame.width, height: layout.boxFrame.height)
         .background(Color.black.opacity(0.3))
         .clipShape(shape)

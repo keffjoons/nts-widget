@@ -269,9 +269,11 @@ final class FaceplateLayoutTests: XCTestCase {
         let size = CGSize(width: 344, height: 164)
         let mediumReadout = ReadoutLayout(widgetSize: size, family: .systemMedium)
         let largeReadout = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
-        XCTAssertEqual(mediumReadout.rowHeight, 32.625)
+        XCTAssertEqual(mediumReadout.verticalInset, 6)
+        XCTAssertEqual(largeReadout.verticalInset, 4.5)
+        XCTAssertEqual(mediumReadout.rowHeight, 26.625)
         XCTAssertEqual(mediumReadout.boxFrame.height, 65.25)
-        XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 38)
+        XCTAssertGreaterThanOrEqual(largeReadout.rowHeight, 34)
         XCTAssertEqual(mediumReadout.cueDiameter, 5.5)
         XCTAssertEqual(largeReadout.cueDiameter, 6.5)
         XCTAssertEqual(mediumReadout.rowInset, 9)
@@ -282,7 +284,9 @@ final class FaceplateLayoutTests: XCTestCase {
         XCTAssertEqual(mediumReadout.detailFontSize, 7)
         XCTAssertEqual(largeReadout.titleFontSize, 11)
         XCTAssertEqual(largeReadout.detailFontSize, 9)
-        XCTAssertEqual(2 * mediumReadout.rowHeight, mediumReadout.boxFrame.height)
+        for readout in [mediumReadout, largeReadout] {
+            XCTAssertEqual(2 * readout.rowHeight + 2 * readout.verticalInset, readout.boxFrame.height)
+        }
     }
 
     /// Sweeps widths around the real widget sizes to ensure the bottom-right
@@ -486,20 +490,30 @@ final class LiveReadoutTests: XCTestCase {
         }
     }
 
-    func testMediumFitsARepresentativeDetailAndTwoLinesOfText() {
-        let layout = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
-        let titleFont = TunerFont.nsFont(size: layout.titleFontSize)
-        let detailFont = TunerFont.nsFont(size: layout.detailFontSize)
+    func testBothReadoutSizesFitTextAndLeaveMoreRoomAtTheEdges() {
+        let medium = ReadoutLayout(widgetSize: mediumSize, family: .systemMedium)
+        let large = ReadoutLayout(widgetSize: CGSize(width: 344, height: 344), family: .systemLarge)
 
-        let line = CTLineCreateWithAttributedString(NSAttributedString(
-            string: "London · until 20:00",
-            attributes: [.font: detailFont]
-        ))
-        XCTAssertLessThanOrEqual(CTLineGetTypographicBounds(line, nil, nil, nil), layout.laneWidth)
-        let titleHeight = titleFont.ascender - titleFont.descender + titleFont.leading
-        let detailHeight = detailFont.ascender - detailFont.descender + detailFont.leading
-        XCTAssertLessThanOrEqual(titleHeight + 2 + detailHeight, layout.rowHeight)
-        XCTAssertLessThanOrEqual(2 * titleHeight, layout.rowHeight)
+        for layout in [medium, large] {
+            let titleFont = TunerFont.nsFont(size: layout.titleFontSize)
+            let detailFont = TunerFont.nsFont(size: layout.detailFontSize)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(
+                string: "London · until 20:00",
+                attributes: [.font: detailFont]
+            ))
+            XCTAssertLessThanOrEqual(CTLineGetTypographicBounds(line, nil, nil, nil), layout.laneWidth)
+
+            let titleHeight = titleFont.ascender - titleFont.descender + titleFont.leading
+            let detailHeight = detailFont.ascender - detailFont.descender + detailFont.leading
+            let lineSpacing: CGFloat = layout.family == .systemLarge ? 2.5 : 2
+            let blockHeight = titleHeight + lineSpacing + detailHeight
+            XCTAssertLessThanOrEqual(blockHeight, layout.rowHeight)
+            XCTAssertLessThanOrEqual(2 * titleHeight, layout.rowHeight)
+
+            let interRowGap = layout.rowHeight - blockHeight
+            let outerMargin = layout.verticalInset + interRowGap / 2
+            XCTAssertLessThan(interRowGap, outerMargin)
+        }
     }
 
     @MainActor
