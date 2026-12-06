@@ -94,9 +94,11 @@ struct TunerSnapshot: Equatable {
         var end: Date?
         var nextTitle: String?
         var nextStart: Date?
+        var activeTrack: RebroadcastTrack? = nil
+        var hasTracklist: Bool = false
     }
 
-    static func from(_ state: SharedPlayerState) -> TunerSnapshot {
+    static func from(_ state: SharedPlayerState, at now: Date = .now) -> TunerSnapshot {
         TunerSnapshot(
             current: state.currentStation,
             isPlaying: state.isPlaying && !state.isConnecting,
@@ -111,14 +113,18 @@ struct TunerSnapshot: Equatable {
                 location: state.nts1Location,
                 end: state.nts1End,
                 nextTitle: state.nts1NextTitle,
-                nextStart: state.nts1NextStart
+                nextStart: state.nts1NextStart,
+                activeTrack: state.activeTrack(for: .nts1, at: now),
+                hasTracklist: !state.nts1Tracks.isEmpty
             ),
             nts2: ChannelInfo(
                 title: state.nts2NowTitle,
                 location: state.nts2Location,
                 end: state.nts2End,
                 nextTitle: state.nts2NextTitle,
-                nextStart: state.nts2NextStart
+                nextStart: state.nts2NextStart,
+                activeTrack: state.activeTrack(for: .nts2, at: now),
+                hasTracklist: !state.nts2Tracks.isEmpty
             )
         )
     }
@@ -150,6 +156,52 @@ struct TunerSnapshot: Equatable {
 
     func laneItem(for lane: LiveLane) -> LiveLaneItem {
         LiveLaneItem.make(for: lane, snapshot: self)
+    }
+}
+
+struct WheelStripContent: Equatable, Sendable {
+    enum Tone: Equatable, Sendable {
+        case active, muted, fault
+
+        var color: Color {
+            switch self {
+            case .active: return Theme.ink
+            case .muted: return Theme.muted
+            case .fault: return Theme.Hardware.ledFault
+            }
+        }
+    }
+
+    let primary: String
+    let secondary: String?
+    let tone: Tone
+
+    static func make(from snapshot: TunerSnapshot) -> Self {
+        if snapshot.failed {
+            return Self(primary: "No signal", secondary: "Tap to retry", tone: .fault)
+        }
+
+        if snapshot.isOn, let channel = snapshot.current, channel.isLive {
+            let name = channel.displayName
+            let info = snapshot.info(for: channel)
+            if let track = info.activeTrack {
+                return Self(
+                    primary: track.title.isEmpty ? track.artist : track.title,
+                    secondary: track.title.isEmpty || track.artist.isEmpty ? nil : track.artist,
+                    tone: .active
+                )
+            }
+            if info.hasTracklist {
+                return Self(primary: "\(name) (R)", secondary: "Between tracks", tone: .muted)
+            }
+            return Self(primary: "\(name) LIVE", secondary: info.nextTitle.map { "Next · \($0)" } ?? "On air", tone: .active)
+        }
+
+        return Self(
+            primary: snapshot.dialedMixtape.displayName,
+            secondary: snapshot.mixtapeIsOn && snapshot.isConnecting ? "Connecting" : "Mixtape",
+            tone: snapshot.mixtapeIsOn ? .active : .muted
+        )
     }
 }
 
@@ -441,6 +493,46 @@ struct FaceplateLayout {
             width: side,
             height: side
         )
+    }
+}
+
+struct WheelStripLayout: Equatable {
+    let diameter: CGFloat
+    let knurl: CGFloat
+    let capDiameter: CGFloat
+    let pointerWidth: CGFloat
+    let pointerInset: CGFloat
+    let pointerLength: CGFloat
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let offsetY: CGFloat
+    let horizontalPadding: CGFloat
+    let primaryFontSize: CGFloat
+    let secondaryFontSize: CGFloat
+    let showsSecondaryLine: Bool
+
+    var pointerCenterRadius: CGFloat {
+        diameter / 2 - knurl - pointerInset - pointerLength / 2
+    }
+
+    init(dialRadius: CGFloat, family: WidgetFamily) {
+        diameter = dialRadius * 2
+        knurl = max(2.5, diameter * 0.035)
+        capDiameter = diameter * 0.25
+        pointerWidth = max(1.75, diameter * 0.019)
+        pointerInset = knurl * 0.50
+        pointerLength = diameter * 0.075
+
+        let medium = family == .systemMedium
+        width = medium ? min(58.0, diameter * 0.56) : min(82.0, diameter * 0.521)
+        height = medium ? 12.5 : 22.0
+        cornerRadius = medium ? 5.5 : 7.5
+        offsetY = diameter * (medium ? 0.2075 : 0.222)
+        horizontalPadding = medium ? 5.5 : 6.5
+        primaryFontSize = medium ? 6.5 : 7.5
+        secondaryFontSize = medium ? 6.0 : 6.5
+        showsSecondaryLine = !medium
     }
 }
 
@@ -749,7 +841,11 @@ private struct DialUnit: View {
             )
             .position(layout.airplayButtonCenter)
 
-            JogWheel(snapshot: snapshot, actions: actions, radius: layout.jogRadius)
+            JogWheel(
+                snapshot: snapshot,
+                actions: actions,
+                layout: WheelStripLayout(dialRadius: layout.jogRadius, family: layout.family)
+            )
                 .position(layout.dialCenter)
 
             ForEach(Array(Station.atonemoDialOrder.enumerated()), id: \.element) { position, station in
@@ -832,16 +928,12 @@ enum DialMotion {
 private struct JogWheel: View {
     let snapshot: TunerSnapshot
     let actions: TunerActions
-    let radius: CGFloat
+    let layout: WheelStripLayout
 
     var body: some View {
-        let diameter = radius * 2
-        let knurl = max(2.5, diameter * 0.035)
-        let pointerWidth = max(1.75, diameter * 0.019)
-        let pointerLength = diameter * 0.135
-        let pointerInset = knurl * 1.15
-        let cap = diameter * 0.3
-        let angle = Angle.degrees(Double(snapshot.dialStepOffset) * 22.5)
+        let diameter = layout.diameter
+        let knurl = layout.knurl
+        let angle = Angle.degrees(Double(snapshot.dialStepOffset) * FaceplateLayout.mixtapeStep)
         let turn = Animation.snappy(duration: DialMotion.duration(forSteps: snapshot.lastDialTurnSteps), extraBounce: 0.05)
 
         ZStack {
@@ -895,17 +987,20 @@ private struct JogWheel: View {
 
             Capsule()
                 .fill(Theme.Hardware.badge)
-                .frame(width: pointerWidth, height: pointerLength)
-                .offset(y: -(radius - knurl - pointerInset - pointerLength / 2))
+                .frame(width: layout.pointerWidth, height: layout.pointerLength)
+                .offset(y: -layout.pointerCenterRadius)
                 .rotationEffect(angle)
                 .animation(turn, value: snapshot.dialStepOffset)
                 .accessibilityHidden(true)
 
             ActionLink(actions: actions, destination: actions.toggleMixtape) {
-                SilverCap(diameter: cap)
+                SilverCap(diameter: layout.capDiameter)
                     .contentShape(Circle())
             }
             .accessibilityLabel(snapshot.mixtapeIsOn ? "Pause \(snapshot.dialedMixtape.displayName)" : "Play \(snapshot.dialedMixtape.displayName)")
+
+            WheelInfoStrip(content: .make(from: snapshot), layout: layout)
+                .offset(y: layout.offsetY)
         }
         .frame(width: diameter + 5, height: diameter + 5)
         .accessibilityElement(children: .contain)
@@ -1003,6 +1098,46 @@ private struct LiveReadout: View {
                 lineWidth: 0.75
             )
         )
+    }
+}
+
+private struct WheelInfoStrip: View {
+    let content: WheelStripContent
+    let layout: WheelStripLayout
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
+        VStack(spacing: 0) {
+            Text(verbatim: content.primary)
+                .font(TunerFont.font(size: layout.primaryFontSize))
+                .foregroundStyle(content.tone.color)
+
+            if layout.showsSecondaryLine, let secondary = content.secondary {
+                Text(verbatim: secondary)
+                    .font(TunerFont.font(size: layout.secondaryFontSize))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, layout.horizontalPadding)
+        .frame(width: layout.width, height: layout.height)
+        .background(Color.black.opacity(0.35))
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.7), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([content.primary, content.secondary].compactMap { $0 }.joined(separator: ", "))
+        .allowsHitTesting(false)
     }
 }
 

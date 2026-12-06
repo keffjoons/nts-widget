@@ -45,8 +45,8 @@ EXPECTED_TWO_LANE_PREVIEWS=(
   "11-large-nts2-playing.png:688:688"
   "12-large-mixtape-playing.png:688:688"
   "13-large-mixtape-paused.png:688:688"
-  "14-large-idle.png:688:688"
-  "15-large-long-and-missing.png:688:688"
+  "14-large-long-and-missing.png:688:688"
+  "15-large-idle.png:688:688"
   "16-large-nts1-failed.png:688:688"
 )
 

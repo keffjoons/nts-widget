@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import AVKit
 import CoreText
+import SwiftUI
 import WidgetKit
 import XCTest
 @testable import NTSWidgetHost
@@ -546,5 +547,147 @@ final class LiveReadoutTests: XCTestCase {
         XCTAssertTrue(spy.playedStations.isEmpty)
         XCTAssertEqual(spy.toggleCallCount, 0)
         XCTAssertTrue(spy.volumeDeltas.isEmpty)
+    }
+}
+
+final class WheelStripTests: XCTestCase {
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    func testStripClearsCapKnurlAndPointerEverywhereOnTheDial() {
+        let margin: CGFloat = 0.01
+        for family: WidgetFamily in [.systemMedium, .systemLarge] {
+            for width in 300...360 {
+                let size = CGSize(width: width, height: family == .systemMedium ? 164 : width)
+                let faceplate = FaceplateLayout(widgetSize: size, family: family)
+                let layout = WheelStripLayout(dialRadius: faceplate.jogRadius, family: family)
+                let context = "\(family), width \(width)"
+                let frame = CGRect(
+                    x: -layout.width / 2,
+                    y: layout.offsetY - layout.height / 2,
+                    width: layout.width,
+                    height: layout.height
+                )
+                XCTAssertGreaterThan(frame.minY - layout.capDiameter / 2, margin, context)
+                XCTAssertGreaterThan(faceplate.jogRadius - layout.knurl - hypot(frame.maxX, frame.maxY), margin, context)
+
+                let strip = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous).path(in: frame)
+                let pointerFrame = CGRect(
+                    x: -layout.pointerWidth / 2,
+                    y: -layout.pointerCenterRadius - layout.pointerLength / 2,
+                    width: layout.pointerWidth,
+                    height: layout.pointerLength
+                )
+                // Expand the capsule to establish a strictly positive gap between the rendered shapes.
+                let pointer = Capsule().path(in: pointerFrame.insetBy(dx: -margin, dy: -margin))
+                for position in 0..<16 {
+                    let angle = CGFloat(position) * FaceplateLayout.mixtapeStep * .pi / 180
+                    let rotated = pointer.applying(CGAffineTransform(rotationAngle: angle))
+                    XCTAssertTrue(strip.intersection(rotated).cgPath.isEmpty, "\(context), position \(position)")
+                }
+            }
+        }
+    }
+
+    func testStripContentForLiveChannelsAndRebroadcastGaps() {
+        var state = SharedPlayerState.idle(updatedAt: now)
+        state.currentStation = .nts1
+        state.isPlaying = true
+        state.nts1NextTitle = "Next Show"
+        XCTAssertEqual(content(state), .init(primary: "NTS 1 LIVE", secondary: "Next · Next Show", tone: .active))
+
+        state.currentStation = .nts2
+        state.statusText = "Connecting to NTS 2"
+        XCTAssertEqual(content(state), .init(primary: "NTS 2 LIVE", secondary: "On air", tone: .active))
+
+        state.nts2Tracks = [
+            .init(artist: "The Artist", title: "The Song", start: now, end: now + 10),
+            .init(artist: "Artist only", title: "", start: now + 20, end: now + 25),
+            .init(artist: "", title: "Title only", start: now + 30, end: nil)
+        ]
+        XCTAssertEqual(content(state), .init(primary: "The Song", secondary: "The Artist", tone: .active))
+        XCTAssertEqual(content(state, offset: 10), .init(primary: "NTS 2 (R)", secondary: "Between tracks", tone: .muted))
+        XCTAssertEqual(content(state, offset: 20), .init(primary: "Artist only", secondary: nil, tone: .active))
+        XCTAssertEqual(content(state, offset: 30), .init(primary: "Title only", secondary: nil, tone: .active))
+    }
+
+    func testStripContentForMixtapeAndPlaybackStates() {
+        var state = SharedPlayerState.idle(updatedAt: now)
+        state.dialedMixtape = .sheetMusic
+        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Mixtape", tone: .muted))
+
+        state.currentStation = .sheetMusic
+        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Mixtape", tone: .muted))
+
+        state.isPlaying = true
+        state.statusText = "Playing Sheet Music"
+        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Mixtape", tone: .active))
+
+        state.statusText = "Connecting to Sheet Music"
+        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Connecting", tone: .active))
+
+        state.isPlaying = false
+        state.statusText = "Unavailable"
+        XCTAssertEqual(content(state), .init(primary: "No signal", secondary: "Tap to retry", tone: .fault))
+
+        state.currentStation = .nts1
+        XCTAssertEqual(content(state), .init(primary: "No signal", secondary: "Tap to retry", tone: .fault))
+    }
+
+    func testTimelineSchedulesActiveChannelTrackChangesAndClearsGaps() {
+        var state = SharedPlayerState.idle(updatedAt: now)
+        state.currentStation = .nts2
+        state.isPlaying = true
+        state.statusText = "Connecting to NTS 2"
+        state.nts1Tracks = [.init(artist: "", title: "Other channel", start: now + 45, end: nil)]
+        state.nts2Tracks = [
+            .init(artist: "", title: "First", start: now - 20, end: now + 60),
+            .init(artist: "", title: "Second", start: now + 120, end: now + 180),
+            .init(artist: "", title: "Third", start: now + 180, end: nil)
+        ]
+
+        let timeline = NTSWidgetEntry.timeline(state: state, now: now)
+        XCTAssertEqual(timeline.entries.map(\.date), [now, now + 60, now + 120, now + 180])
+        XCTAssertTrue(timeline.entries.allSatisfy { $0.state == state })
+        XCTAssertEqual(timeline.entries.map { content($0.state, offset: $0.date.timeIntervalSince(now)).primary },
+                       ["First", "NTS 2 (R)", "Second", "Third"])
+        XCTAssertEqual(timeline.policy, .after(now + 181))
+    }
+
+    func testTimelineLimitsTransitionsAndKeepsEarlierFifteenMinuteRefresh() {
+        var state = SharedPlayerState.idle(updatedAt: now)
+        state.currentStation = .nts1
+        state.isPlaying = true
+        state.statusText = "Playing NTS 1"
+        state.nts1Tracks = (1...15).map { step in
+            .init(artist: "", title: "Track \(step)", start: now + Double(step * 100), end: nil)
+        }
+        let timeline = NTSWidgetEntry.timeline(state: state, now: now)
+        XCTAssertEqual(timeline.entries.map(\.date), (0...11).map { now + Double($0 * 100) })
+        XCTAssertEqual(timeline.policy, .after(now + 900))
+    }
+
+    func testTimelineKeepsSingleEntryWhenCachedTracksAreInactiveOrOutsideHorizon() {
+        var state = SharedPlayerState.idle(updatedAt: now)
+        state.nts1Tracks = [.init(artist: "", title: "Track", start: now + 60, end: nil)]
+        for (station, playing) in [(Station.nts1, false), (.nts2, true), (.sheetMusic, true)] {
+            state.currentStation = station
+            state.isPlaying = playing
+            assertSingleEntry(state)
+        }
+
+        state.currentStation = .nts1
+        state.nts1Tracks[0].start = now + 1801
+        assertSingleEntry(state)
+    }
+
+    private func assertSingleEntry(_ state: SharedPlayerState) {
+        let timeline = NTSWidgetEntry.timeline(state: state, now: now)
+        XCTAssertEqual(timeline.entries.map(\.date), [now])
+        XCTAssertEqual(timeline.entries.map(\.state), [state])
+        XCTAssertEqual(timeline.policy, .after(now + 900))
+    }
+
+    private func content(_ state: SharedPlayerState, offset: TimeInterval = 0) -> WheelStripContent {
+        .make(from: .from(state, at: now + offset))
     }
 }

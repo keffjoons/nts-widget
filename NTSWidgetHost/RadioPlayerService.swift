@@ -311,6 +311,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
             && lhs.nts2NextTitle == rhs.nts2NextTitle
             && lhs.nts1NextStart == rhs.nts1NextStart
             && lhs.nts2NextStart == rhs.nts2NextStart
+            && lhs.nts1Tracks == rhs.nts1Tracks
+            && lhs.nts2Tracks == rhs.nts2Tracks
             && lhs.dialedMixtape == rhs.dialedMixtape
             && lhs.dialStepOffset == rhs.dialStepOffset
             && lhs.lastDialTurnSteps == rhs.lastDialTurnSteps
@@ -413,6 +415,8 @@ final class RadioPlayerService: ObservableObject, PlaybackControlling {
         result.nts2Location = clean(nowPlaying.nts2Location)
         result.nts1NextTitle = clean(nowPlaying.nts1NextTitle)
         result.nts2NextTitle = clean(nowPlaying.nts2NextTitle)
+        result.nts1Tracks = RebroadcastTrack.normalized(nowPlaying.nts1Tracks)
+        result.nts2Tracks = RebroadcastTrack.normalized(nowPlaying.nts2Tracks)
         return result
     }
 

@@ -788,12 +788,15 @@ final class RadioPlayerServiceTests: XCTestCase {
         var clean = Self.show("Morning Show", endingIn: 120)
         clean.nts1Location = "London"
         clean.nts1NextTitle = "Afternoon Show"
+        clean.nts1Tracks = [RebroadcastTrack(artist: "Artist", title: "Song", start: Self.referenceNow, end: nil)]
         var padded = clean
         padded.nts1Title = "  Morning Show \n"
         padded.nts1Location = "\tLondon  "
         padded.nts1NextTitle = " Afternoon Show"
         padded.nts2Title = "NTS 2 show  "
         padded.nts2Location = "   "
+        padded.nts1Tracks[0].artist = " Artist "
+        padded.nts1Tracks[0].title = "\tSong\n"
         let metadata = StubMetadataService([clean, padded])
         let sleeper = ManualSleeper()
         let engine = MockRadioPlaybackEngine()
@@ -814,6 +817,7 @@ final class RadioPlayerServiceTests: XCTestCase {
         let saves = store.savedStates.count
         let snapshot = sut.currentState()
         XCTAssertEqual(snapshot.nts1Location, "London")
+        XCTAssertEqual(snapshot.nts1Tracks, clean.nts1Tracks)
 
         sleeper.wake()
         await drain { sleeper.requestedWaits.count == 2 }
@@ -822,6 +826,34 @@ final class RadioPlayerServiceTests: XCTestCase {
         XCTAssertEqual(sut.currentState(), snapshot)
         XCTAssertEqual(reloader.reloadCallCount, reloads)
         XCTAssertEqual(store.savedStates.count, saves)
+    }
+
+    @MainActor
+    func testTracklistOnlyChangePersistsStateAndReloadsWidget() async throws {
+        let first = Self.show("Morning Show", endingIn: 120)
+        let track = RebroadcastTrack(artist: "Artist", title: "Song", start: Self.referenceNow, end: nil)
+        var second = first
+        second.nts1Tracks = [track]
+        let metadata = StubMetadataService([first, second])
+        let sleeper = ManualSleeper()
+        let store = InMemorySharedPlayerStateStore()
+        let reloader = MockWidgetReloader()
+        let sut = makeLiveRefreshService(
+            metadata: metadata, sleeper: sleeper, engine: MockRadioPlaybackEngine(),
+            store: store, reloader: reloader
+        )
+        await drain { sleeper.isSleeping }
+        let reloads = reloader.reloadCallCount
+        let saves = store.savedStates.count
+
+        sleeper.wake()
+        await drain { sleeper.requestedWaits.count == 2 }
+
+        XCTAssertEqual(sut.currentState().nts1NowTitle, "Morning Show")
+        XCTAssertEqual(sut.currentState().nts1Tracks, [track])
+        XCTAssertEqual(store.savedStates.last?.nts1Tracks, [track])
+        XCTAssertEqual(store.savedStates.count, saves + 1)
+        XCTAssertEqual(reloader.reloadCallCount, reloads + 1)
     }
 
     @MainActor
@@ -913,12 +945,26 @@ final class RadioPlayerServiceTests: XCTestCase {
         raw.nts1Title = "  Show \n"
         raw.nts2Location = "   "
         raw.nts2NextTitle = "\tNext"
+        let start = Self.referenceNow
+        raw.nts1Tracks = [
+            RebroadcastTrack(artist: "   ", title: " Title only ", start: start + 20, end: nil),
+            RebroadcastTrack(artist: " Artist only ", title: "\t", start: start, end: start + 10),
+            RebroadcastTrack(artist: " ", title: "\t", start: start, end: nil)
+        ]
+        raw.nts2Tracks = [RebroadcastTrack(artist: "  Second ", title: " Other song\n", start: start, end: nil)]
 
         let normalized = RadioPlayerService.normalized(raw)
 
         XCTAssertEqual(normalized.nts1Title, "Show")
         XCTAssertNil(normalized.nts2Location)
         XCTAssertEqual(normalized.nts2NextTitle, "Next")
+        XCTAssertEqual(normalized.nts1Tracks, [
+            RebroadcastTrack(artist: "Artist only", title: "", start: start, end: start + 10),
+            RebroadcastTrack(artist: "", title: "Title only", start: start + 20, end: nil)
+        ])
+        XCTAssertEqual(normalized.nts2Tracks, [
+            RebroadcastTrack(artist: "Second", title: "Other song", start: start, end: nil)
+        ])
     }
 
     func testLiveRefreshWaitClampsToThirtySecondsThroughFiveMinutes() {
