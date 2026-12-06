@@ -500,9 +500,8 @@ struct WheelStripLayout: Equatable {
     let diameter: CGFloat
     let knurl: CGFloat
     let capDiameter: CGFloat
-    let pointerWidth: CGFloat
+    let dotDiameter: CGFloat
     let pointerInset: CGFloat
-    let pointerLength: CGFloat
     let width: CGFloat
     let height: CGFloat
     let cornerRadius: CGFloat
@@ -513,25 +512,24 @@ struct WheelStripLayout: Equatable {
     let showsSecondaryLine: Bool
 
     var pointerCenterRadius: CGFloat {
-        diameter / 2 - knurl - pointerInset - pointerLength / 2
+        diameter / 2 - knurl - pointerInset - dotDiameter / 2
     }
 
     init(dialRadius: CGFloat, family: WidgetFamily) {
         diameter = dialRadius * 2
         knurl = max(2.5, diameter * 0.035)
         capDiameter = diameter * 0.25
-        pointerWidth = max(1.75, diameter * 0.019)
+        dotDiameter = max(3.0, diameter * 0.036)
         pointerInset = knurl * 0.50
-        pointerLength = diameter * 0.075
 
         let medium = family == .systemMedium
-        width = medium ? min(58.0, diameter * 0.56) : min(82.0, diameter * 0.521)
-        height = medium ? 12.5 : 22.0
-        cornerRadius = medium ? 5.5 : 7.5
-        offsetY = diameter * (medium ? 0.2075 : 0.222)
-        horizontalPadding = medium ? 5.5 : 6.5
+        width = diameter * 0.57
+        height = diameter * 0.155
+        cornerRadius = height * 0.45
+        offsetY = diameter * 0.248
+        horizontalPadding = medium ? 6.0 : 7.5
         primaryFontSize = medium ? 6.5 : 7.5
-        secondaryFontSize = medium ? 6.0 : 6.5
+        secondaryFontSize = 6.5
         showsSecondaryLine = !medium
     }
 }
@@ -923,7 +921,7 @@ enum DialMotion {
     }
 }
 
-/// The big knurled jog-wheel sitting in its recessed well, with the radial index line
+/// The big knurled jog-wheel sitting in its recessed well, with the index dot
 /// on the dialed mixtape and the brushed-silver play/pause cap in the middle.
 private struct JogWheel: View {
     let snapshot: TunerSnapshot
@@ -985,9 +983,10 @@ private struct JogWheel: View {
             .compositingGroup()
             .shadow(color: .black.opacity(0.6), radius: diameter * 0.04, x: diameter * 0.015, y: diameter * 0.03)
 
-            Capsule()
+            Circle()
                 .fill(Theme.Hardware.badge)
-                .frame(width: layout.pointerWidth, height: layout.pointerLength)
+                .frame(width: layout.dotDiameter, height: layout.dotDiameter)
+                .shadow(color: .black.opacity(0.6), radius: 0.5, y: 0.5)
                 .offset(y: -layout.pointerCenterRadius)
                 .rotationEffect(angle)
                 .animation(turn, value: snapshot.dialStepOffset)
@@ -1107,7 +1106,7 @@ private struct WheelInfoStrip: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
-        VStack(spacing: 0) {
+        VStack(spacing: 1.5) {
             Text(verbatim: content.primary)
                 .font(TunerFont.font(size: layout.primaryFontSize))
                 .foregroundStyle(content.tone.color)

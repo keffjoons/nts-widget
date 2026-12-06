@@ -61,7 +61,8 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(read.tracks(for: .nts2), written.nts2Tracks)
         XCTAssertTrue(read.tracks(for: .poolside).isEmpty)
         XCTAssertEqual(read.activeTrack(for: .nts2, at: start), written.nts2Tracks.first)
-        XCTAssertNil(read.activeTrack(for: .nts2, at: start + 60))
+        XCTAssertEqual(read.activeTrack(for: .nts2, at: start + 239), written.nts2Tracks.first)
+        XCTAssertNil(read.activeTrack(for: .nts2, at: start + 240))
     }
 
     func testCorruptFileLoadsIdleRatherThanCrashing() throws {

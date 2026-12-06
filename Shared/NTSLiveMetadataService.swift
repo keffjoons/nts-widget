@@ -1,6 +1,8 @@
 import Foundation
 
 struct RebroadcastTrack: Codable, Equatable, Sendable {
+    static let gapGrace: TimeInterval = 180
+
     var artist: String
     var title: String
     var start: Date
@@ -10,7 +12,7 @@ struct RebroadcastTrack: Codable, Equatable, Sendable {
         guard let latest = tracks.lazy.filter({ $0.start <= now }).max(by: { $0.start < $1.start }) else {
             return nil
         }
-        if let end = latest.end, now >= end { return nil }
+        if let end = latest.end, now >= end.addingTimeInterval(gapGrace) { return nil }
         return latest
     }
 
@@ -29,9 +31,9 @@ struct RebroadcastTrack: Codable, Equatable, Sendable {
         for (index, track) in ordered.enumerated() {
             if track.start > cutoff { break }
             if track.start > now { dates.insert(track.start) }
-            if let end = track.end, end > now, end <= cutoff,
-               index + 1 == ordered.count || ordered[index + 1].start > end {
-                dates.insert(end)
+            if let clearDate = track.end?.addingTimeInterval(gapGrace), clearDate > now, clearDate <= cutoff,
+               index + 1 == ordered.count || clearDate < ordered[index + 1].start {
+                dates.insert(clearDate)
             }
         }
         return Array(dates.sorted().prefix(limit))
@@ -292,10 +294,11 @@ private struct Broadcast: Decodable {
     let tracklistHref: String?
 
     var displayTitle: String? {
-        guard let title = (showName ?? broadcastTitle)?.decodingHTMLEntities() else { return nil }
+        guard let title = (showName ?? broadcastTitle)?.decodingHTMLEntities()
+            .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         // Keep the episode's original casing and the schedule's rebroadcast marker.
         let isRebroadcast = broadcastTitle?.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("(R)") == true
-        return isRebroadcast && !title.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("(R)")
+        return isRebroadcast && !title.hasSuffix("(R)")
             ? "\(title) (R)"
             : title
     }
