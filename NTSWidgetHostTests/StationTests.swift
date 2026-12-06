@@ -577,6 +577,7 @@ final class WheelStripTests: XCTestCase {
                 ))
                 XCTAssertTrue(strip.subtracting(safeDialFace).cgPath.isEmpty, "\(context), knurl gap below \(knurlGap) pt")
 
+                XCTAssertEqual(layout.pointerCenterRadius, faceplate.jogRadius - layout.knurl / 2, context)
                 var minDotGap = CGFloat.infinity
                 for position in 0..<16 {
                     let angle = CGFloat(position) * FaceplateLayout.mixtapeStep * .pi / 180
@@ -586,7 +587,7 @@ final class WheelStripTests: XCTestCase {
                     let dy = max(frame.minY - y, 0, y - frame.maxY)
                     minDotGap = min(minDotGap, hypot(dx, dy) - layout.dotDiameter / 2)
                 }
-                XCTAssertGreaterThan(minDotGap, 1.0, context)
+                XCTAssertGreaterThan(minDotGap, 3.5, context)
             }
         }
     }

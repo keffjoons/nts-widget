@@ -506,7 +506,6 @@ struct WheelStripLayout: Equatable {
     let knurl: CGFloat
     let capDiameter: CGFloat
     let dotDiameter: CGFloat
-    let pointerInset: CGFloat
     let width: CGFloat
     let height: CGFloat
     let cornerRadius: CGFloat
@@ -517,7 +516,7 @@ struct WheelStripLayout: Equatable {
     let showsSecondaryLine: Bool
 
     var pointerCenterRadius: CGFloat {
-        diameter / 2 - knurl - pointerInset - dotDiameter / 2
+        diameter / 2 - knurl / 2
     }
 
     init(dialRadius: CGFloat, family: WidgetFamily) {
@@ -525,7 +524,6 @@ struct WheelStripLayout: Equatable {
         knurl = max(2.5, diameter * 0.035)
         capDiameter = diameter * 0.25
         dotDiameter = max(3.0, diameter * 0.036)
-        pointerInset = knurl * 0.10
 
         let medium = family == .systemMedium
         width = diameter * 0.56
