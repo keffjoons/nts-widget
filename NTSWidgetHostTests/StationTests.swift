@@ -567,14 +567,15 @@ final class WheelStripTests: XCTestCase {
                     height: layout.height
                 )
                 let capGap = frame.minY - layout.capDiameter / 2
-                XCTAssertGreaterThan(capGap, family == .systemMedium ? 3.5 : 5.5, context)
+                XCTAssertGreaterThan(capGap, family == .systemMedium ? 7.5 : 11.5, context)
 
                 let strip = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous).path(in: frame)
-                let safeRadius = faceplate.jogRadius - layout.knurl - 5.01
+                let knurlGap = family == .systemMedium ? 2.5 : 4.0
+                let safeRadius = faceplate.jogRadius - layout.knurl - knurlGap
                 let safeDialFace = Circle().path(in: CGRect(
                     x: -safeRadius, y: -safeRadius, width: safeRadius * 2, height: safeRadius * 2
                 ))
-                XCTAssertTrue(strip.subtracting(safeDialFace).cgPath.isEmpty, "\(context), knurl gap ≤ 5 pt")
+                XCTAssertTrue(strip.subtracting(safeDialFace).cgPath.isEmpty, "\(context), knurl gap below \(knurlGap) pt")
 
                 var minDotGap = CGFloat.infinity
                 for position in 0..<16 {
@@ -585,7 +586,7 @@ final class WheelStripTests: XCTestCase {
                     let dy = max(frame.minY - y, 0, y - frame.maxY)
                     minDotGap = min(minDotGap, hypot(dx, dy) - layout.dotDiameter / 2)
                 }
-                XCTAssertGreaterThan(minDotGap, 0, context)
+                XCTAssertGreaterThan(minDotGap, 1.0, context)
             }
         }
     }
@@ -600,7 +601,7 @@ final class WheelStripTests: XCTestCase {
                 let textWidth = layout.width - 2 * layout.horizontalPadding
                 let primary = TunerFont.nsFont(size: layout.primaryFontSize)
                 XCTAssertEqual(layout.showsSecondaryLine, family == .systemLarge, context)
-                var lines = [(text: "NTS 2 (R)", font: primary)]
+                var lines = [(text: "The Song", font: primary)]
                 if layout.showsSecondaryLine {
                     lines.append(("Björk & Aphex", TunerFont.nsFont(size: layout.secondaryFontSize)))
                 }
@@ -630,11 +631,12 @@ final class WheelStripTests: XCTestCase {
         state.currentStation = .nts1
         state.isPlaying = true
         state.nts1NextTitle = "Next Show"
-        XCTAssertEqual(content(state), .init(primary: "NTS 1 LIVE", secondary: "Next · Next Show", tone: .active))
+        XCTAssertEqual(content(state), .empty)
 
         state.currentStation = .nts2
+        XCTAssertEqual(content(state), .empty)
         state.statusText = "Connecting to NTS 2"
-        XCTAssertEqual(content(state), .init(primary: "NTS 2 LIVE", secondary: "On air", tone: .active))
+        XCTAssertEqual(content(state), .empty)
 
         state.nts2Tracks = [
             .init(artist: "The Artist", title: "The Song", start: now, end: now + 10),
@@ -644,17 +646,21 @@ final class WheelStripTests: XCTestCase {
         XCTAssertEqual(content(state), .init(primary: "The Song", secondary: "The Artist", tone: .active))
         XCTAssertEqual(content(state, offset: 10), .init(primary: "The Song", secondary: "The Artist", tone: .active))
         XCTAssertEqual(content(state, offset: 20), .init(primary: "Artist only", secondary: nil, tone: .active))
-        XCTAssertEqual(content(state, offset: 205), .init(primary: "NTS 2 (R)", secondary: "Between tracks", tone: .muted))
+        XCTAssertEqual(content(state, offset: 205), .empty)
         XCTAssertEqual(content(state, offset: 206), .init(primary: "Title only", secondary: nil, tone: .active))
+
+        state.isPlaying = false
+        state.statusText = "Paused"
+        XCTAssertEqual(content(state), .empty)
     }
 
     func testStripContentForMixtapeAndPlaybackStates() {
         var state = SharedPlayerState.idle(updatedAt: now)
         state.dialedMixtape = .sheetMusic
-        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Mixtape", tone: .muted))
+        XCTAssertEqual(content(state), .empty)
 
         state.currentStation = .sheetMusic
-        XCTAssertEqual(content(state), .init(primary: "Sheet Music", secondary: "Mixtape", tone: .muted))
+        XCTAssertEqual(content(state), .empty)
 
         state.isPlaying = true
         state.statusText = "Playing Sheet Music"
@@ -686,8 +692,12 @@ final class WheelStripTests: XCTestCase {
         let timeline = NTSWidgetEntry.timeline(state: state, now: now)
         XCTAssertEqual(timeline.entries.map(\.date), [now, now + 120, now + 360, now + 361])
         XCTAssertTrue(timeline.entries.allSatisfy { $0.state == state })
-        XCTAssertEqual(timeline.entries.map { content($0.state, offset: $0.date.timeIntervalSince(now)).primary },
-                       ["First", "Second", "NTS 2 (R)", "Third"])
+        XCTAssertEqual(timeline.entries.map { content($0.state, offset: $0.date.timeIntervalSince(now)) }, [
+            .init(primary: "First", secondary: nil, tone: .active),
+            .init(primary: "Second", secondary: nil, tone: .active),
+            .empty,
+            .init(primary: "Third", secondary: nil, tone: .active)
+        ])
         XCTAssertEqual(timeline.policy, .after(now + 362))
     }
 
