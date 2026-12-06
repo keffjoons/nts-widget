@@ -32,7 +32,7 @@ struct NTSWidgetEntryView: View {
 
     var body: some View {
         TunerWidgetView(
-            snapshot: .from(entry.state),
+            snapshot: .from(entry.state, at: entry.date),
             family: family,
             actions: .widget
         )

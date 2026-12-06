@@ -1,5 +1,53 @@
 import Foundation
 
+struct RebroadcastTrack: Codable, Equatable, Sendable {
+    var artist: String
+    var title: String
+    var start: Date
+    var end: Date?
+
+    static func activeTrack(in tracks: [Self], at now: Date) -> Self? {
+        guard let latest = tracks.lazy.filter({ $0.start <= now }).max(by: { $0.start < $1.start }) else {
+            return nil
+        }
+        if let end = latest.end, now >= end { return nil }
+        return latest
+    }
+
+    static func transitionDates(
+        in tracks: [Self],
+        from now: Date,
+        horizon: TimeInterval = 30 * 60,
+        limit: Int = 11
+    ) -> [Date] {
+        guard limit > 0 else { return [] }
+
+        let cutoff = now.addingTimeInterval(horizon)
+        let byStart = Dictionary(tracks.map { ($0.start, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = byStart.values.sorted { $0.start < $1.start }
+        var dates: Set<Date> = []
+        for (index, track) in ordered.enumerated() {
+            if track.start > cutoff { break }
+            if track.start > now { dates.insert(track.start) }
+            if let end = track.end, end > now, end <= cutoff,
+               index + 1 == ordered.count || ordered[index + 1].start > end {
+                dates.insert(end)
+            }
+        }
+        return Array(dates.sorted().prefix(limit))
+    }
+
+    static func normalized(_ tracks: [Self]) -> [Self] {
+        tracks.compactMap { track -> Self? in
+            var track = track
+            track.artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            track.title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return track.artist.isEmpty && track.title.isEmpty ? nil : track
+        }
+        .sorted { $0.start < $1.start }
+    }
+}
+
 struct NTSNowPlaying: Sendable, Equatable {
     var nts1Title: String?
     var nts2Title: String?
@@ -11,6 +59,8 @@ struct NTSNowPlaying: Sendable, Equatable {
     var nts2NextTitle: String?
     var nts1NextStart: Date?
     var nts2NextStart: Date?
+    var nts1Tracks: [RebroadcastTrack] = []
+    var nts2Tracks: [RebroadcastTrack] = []
 
     static let empty = NTSNowPlaying()
 }
@@ -44,6 +94,10 @@ struct NTSLiveMetadataService: NTSLiveMetadataFetching {
     /// CloudFront (`x-cache: Hit from cloudfront`), so the origin's own value
     /// can still lag by up to its max-age. Nothing client-side can fix that.
     func makeRequest() -> URLRequest {
+        uncachedRequest(url)
+    }
+
+    private func uncachedRequest(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.timeoutInterval = 5
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -52,25 +106,17 @@ struct NTSLiveMetadataService: NTSLiveMetadataFetching {
     }
 
     func fetchNowPlaying() async throws -> NTSNowPlaying {
-        let request = makeRequest()
-
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
+        let data = try await responseData(for: makeRequest())
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(LiveResponse.self, from: data)
+        async let nts1Tracks = fetchTracks(for: decoded.results.last { $0.channelName == "1" }?.now)
+        async let nts2Tracks = fetchTracks(for: decoded.results.last { $0.channelName == "2" }?.now)
 
         var result = NTSNowPlaying.empty
         for channel in decoded.results {
-            // Prefer embeds.details.name (show's own casing) over broadcast_title
-            // (which NTS shouts in caps), matching joeparkerrees/nts.
-            let nowTitle = (channel.now.showName ?? channel.now.broadcastTitle)
-                .map { $0.decodingHTMLEntities() }
-            let nextTitle = (channel.next?.showName ?? channel.next?.broadcastTitle)
-                .map { $0.decodingHTMLEntities() }
+            let nowTitle = channel.now.displayTitle
+            let nextTitle = channel.next?.displayTitle
 
             switch channel.channelName {
             case "1":
@@ -90,7 +136,27 @@ struct NTSLiveMetadataService: NTSLiveMetadataFetching {
             }
         }
 
+        (result.nts1Tracks, result.nts2Tracks) = await (nts1Tracks, nts2Tracks)
         return result
+    }
+
+    private func fetchTracks(for broadcast: Broadcast?) async -> [RebroadcastTrack] {
+        guard let start = broadcast?.start, let href = broadcast?.tracklistHref, !href.isEmpty,
+              let tracklistURL = URL(string: href, relativeTo: url)?.absoluteURL,
+              let host = tracklistURL.host,
+              tracklistURL.scheme == "https" || (tracklistURL.scheme == "http" && host == url.host),
+              let data = try? await responseData(for: uncachedRequest(tracklistURL)),
+              let tracklist = try? JSONDecoder().decode(TracklistResponse.self, from: data) else { return [] }
+
+        return RebroadcastTrack.normalized(tracklist.results.compactMap { $0.track(broadcastStart: start) })
+    }
+
+    private func responseData(for request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
     }
 }
 
@@ -223,6 +289,16 @@ private struct Broadcast: Decodable {
     let end: Date?
     let location: String?
     let showName: String?
+    let tracklistHref: String?
+
+    var displayTitle: String? {
+        guard let title = (showName ?? broadcastTitle)?.decodingHTMLEntities() else { return nil }
+        // Keep the episode's original casing and the schedule's rebroadcast marker.
+        let isRebroadcast = broadcastTitle?.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("(R)") == true
+        return isRebroadcast && !title.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("(R)")
+            ? "\(title) (R)"
+            : title
+    }
 
     enum CodingKeys: String, CodingKey {
         case broadcastTitle = "broadcast_title"
@@ -241,6 +317,7 @@ private struct Broadcast: Decodable {
         let details = try? container.decodeIfPresent(Embeds.self, forKey: .embeds)
         showName = details?.details?.name
         location = details?.details?.locationLong
+        tracklistHref = details?.details?.links.first { $0.rel == "tracklist" }?.href
     }
 }
 
@@ -258,9 +335,53 @@ private struct Embeds: Decodable {
 private struct Details: Decodable {
     let name: String?
     let locationLong: String?
+    let links: [Link]
 
     enum CodingKeys: String, CodingKey {
-        case name
+        case name, links
         case locationLong = "location_long"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        locationLong = try container.decodeIfPresent(String.self, forKey: .locationLong)
+        links = (try? container.decode([Link].self, forKey: .links)) ?? []
+    }
+
+    struct Link: Decodable {
+        let rel: String?
+        let href: String?
+    }
+}
+
+private struct TracklistResponse: Decodable {
+    let results: [Item]
+
+    struct Item: Decodable {
+        let artist: String?
+        let title: String?
+        let offset: TimeInterval?
+        let duration: TimeInterval?
+        let offsetEstimate: TimeInterval?
+        let durationEstimate: TimeInterval?
+
+        enum CodingKeys: String, CodingKey {
+            case artist, title, offset, duration
+            case offsetEstimate = "offset_estimate"
+            case durationEstimate = "duration_estimate"
+        }
+
+        func track(broadcastStart: Date) -> RebroadcastTrack? {
+            guard let effectiveOffset = offset ?? offsetEstimate, effectiveOffset >= 0 else { return nil }
+            let start = broadcastStart.addingTimeInterval(effectiveOffset)
+            let end = (duration ?? durationEstimate).flatMap { $0 > 0 ? start.addingTimeInterval($0) : nil }
+            return RebroadcastTrack(
+                artist: artist?.decodingHTMLEntities() ?? "",
+                title: title?.decodingHTMLEntities() ?? "",
+                start: start,
+                end: end
+            )
+        }
     }
 }

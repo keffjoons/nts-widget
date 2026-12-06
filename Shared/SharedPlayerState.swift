@@ -16,6 +16,8 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     var nts2NextTitle: String? = nil
     var nts1NextStart: Date? = nil
     var nts2NextStart: Date? = nil
+    var nts1Tracks: [RebroadcastTrack] = []
+    var nts2Tracks: [RebroadcastTrack] = []
     var metadataUpdatedAt: Date? = nil
     /// The mixtape the dial bead sits on. Stays put while a live channel is playing, like Tuner.
     var dialedMixtape: Station = .poolside
@@ -55,6 +57,8 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
         var updated = self
         let nts1 = nowPlaying.nts1Title?.trimmedNonEmpty
         let nts2 = nowPlaying.nts2Title?.trimmedNonEmpty
+        let nts1Tracks = RebroadcastTrack.normalized(nowPlaying.nts1Tracks)
+        let nts2Tracks = RebroadcastTrack.normalized(nowPlaying.nts2Tracks)
         let changed = updated.nts1NowTitle != nts1
             || updated.nts2NowTitle != nts2
             || updated.nts1Location != nowPlaying.nts1Location
@@ -65,6 +69,8 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
             || updated.nts2NextTitle != nowPlaying.nts2NextTitle
             || updated.nts1NextStart != nowPlaying.nts1NextStart
             || updated.nts2NextStart != nowPlaying.nts2NextStart
+            || updated.nts1Tracks != nts1Tracks
+            || updated.nts2Tracks != nts2Tracks
 
         updated.nts1NowTitle = nts1
         updated.nts2NowTitle = nts2
@@ -76,12 +82,26 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
         updated.nts2NextTitle = nowPlaying.nts2NextTitle?.trimmedNonEmpty
         updated.nts1NextStart = nowPlaying.nts1NextStart
         updated.nts2NextStart = nowPlaying.nts2NextStart
+        updated.nts1Tracks = nts1Tracks
+        updated.nts2Tracks = nts2Tracks
 
         if changed || updated.metadataUpdatedAt == nil {
             updated.metadataUpdatedAt = refreshedAt
         }
 
         return updated
+    }
+
+    func tracks(for station: Station) -> [RebroadcastTrack] {
+        switch station {
+        case .nts1: return nts1Tracks
+        case .nts2: return nts2Tracks
+        default: return []
+        }
+    }
+
+    func activeTrack(for station: Station, at now: Date) -> RebroadcastTrack? {
+        RebroadcastTrack.activeTrack(in: tracks(for: station), at: now)
     }
 
     func nowTitle(for station: Station) -> String? {
@@ -145,6 +165,8 @@ extension SharedPlayerState {
         nts2NextTitle = try c.decodeIfPresent(String.self, forKey: .nts2NextTitle)
         nts1NextStart = try c.decodeIfPresent(Date.self, forKey: .nts1NextStart)
         nts2NextStart = try c.decodeIfPresent(Date.self, forKey: .nts2NextStart)
+        nts1Tracks = try c.decodeIfPresent([RebroadcastTrack].self, forKey: .nts1Tracks) ?? []
+        nts2Tracks = try c.decodeIfPresent([RebroadcastTrack].self, forKey: .nts2Tracks) ?? []
         metadataUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .metadataUpdatedAt)
         dialedMixtape = try c.decodeIfPresent(Station.self, forKey: .dialedMixtape) ?? .poolside
         dialStepOffset = try c.decodeIfPresent(Int.self, forKey: .dialStepOffset) ?? dialPosition

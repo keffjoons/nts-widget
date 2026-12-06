@@ -65,6 +65,14 @@ struct PreviewRenderer {
         }
         let nts1 = channel("Soup To Nuts w/ babyschön")
         let nts2 = channel("Bibio & Dorian Concept")
+        var rebroadcast = channel("Italian Library (R)")
+        rebroadcast.activeTrack = RebroadcastTrack(
+            artist: "Antonino Riccardo Luciani",
+            title: "Il respiro del mare",
+            start: until.addingTimeInterval(-3600),
+            end: until.addingTimeInterval(-3427)
+        )
+        rebroadcast.hasTracklist = true
         let shortNTS1 = TunerSnapshot.ChannelInfo(title: "Lower Leisure")
         let shortNTS2 = TunerSnapshot.ChannelInfo(title: "Zakia", location: "London")
         let longNTS1 = channel("GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE", "Belfast")
@@ -94,15 +102,16 @@ struct PreviewRenderer {
         }
 
         let nts1Playing = snapshot(.nts1)
-        let nts2Playing = snapshot(.nts2)
+        let nts2Playing = snapshot(.nts2, ch2: rebroadcast)
         let mixtapePlaying = snapshot(.islandTime, dialed: .islandTime)
         let mixtapePaused = snapshot(.islandTime, dialed: .islandTime, playing: false)
         let mixtapeConnecting = snapshot(.fourToTheFloor, dialed: .fourToTheFloor, connecting: true, ch1: longNTS1)
         let idle = snapshot(nil, playing: false)
+        let idleAtSix = snapshot(nil, dialed: .feelings, playing: false)
         let shortTitles = snapshot(.fieldRecordings, dialed: .fieldRecordings, ch1: shortNTS1, ch2: shortNTS2)
         let longAndMissing = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: longNTS1, ch2: missing)
         let titleWithoutDetail = TunerSnapshot.ChannelInfo(title: longNTS1.title)
-        let longTitleNoDetail = snapshot(.sheetMusic, dialed: .sheetMusic, ch1: titleWithoutDetail, ch2: missing)
+        let longTitleNoDetail = snapshot(.feelings, dialed: .feelings, ch1: titleWithoutDetail, ch2: missing)
         let nts1Failed = snapshot(.nts1, playing: false, failed: true)
 
         let medium = CGSize(width: 344, height: 164)
@@ -133,8 +142,8 @@ struct PreviewRenderer {
         write(card(.systemLarge, nts2Playing), "\(outDir)/11-large-nts2-playing.png")
         write(card(.systemLarge, mixtapePlaying), "\(outDir)/12-large-mixtape-playing.png")
         write(card(.systemLarge, mixtapePaused), "\(outDir)/13-large-mixtape-paused.png")
-        write(card(.systemLarge, idle), "\(outDir)/14-large-idle.png")
-        write(card(.systemLarge, longAndMissing), "\(outDir)/15-large-long-and-missing.png")
+        write(card(.systemLarge, longAndMissing), "\(outDir)/14-large-long-and-missing.png")
+        write(card(.systemLarge, idleAtSix), "\(outDir)/15-large-idle.png")
         write(card(.systemLarge, nts1Failed), "\(outDir)/16-large-nts1-failed.png")
     }
 

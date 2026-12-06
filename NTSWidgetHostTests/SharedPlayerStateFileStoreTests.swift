@@ -35,6 +35,7 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
     /// process*, so a saved state must be readable by an independent store
     /// instance holding no in-memory cache.
     func testStateRoundTripsThroughAFreshStoreInstance() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let written = SharedPlayerState(
             currentStation: .nts2,
             isPlaying: true,
@@ -43,6 +44,8 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
             updatedAt: .now,
             nts1NowTitle: "Show One",
             nts2NowTitle: "Show Two",
+            nts1Tracks: [RebroadcastTrack(artist: "First artist", title: "Opening", start: start, end: nil)],
+            nts2Tracks: [RebroadcastTrack(artist: "Second artist", title: "Finale", start: start, end: start + 60)],
             metadataUpdatedAt: .now
         )
 
@@ -54,6 +57,11 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(read.statusText, "Playing NTS 2")
         XCTAssertEqual(read.nts1NowTitle, "Show One")
         XCTAssertEqual(read.nts2NowTitle, "Show Two")
+        XCTAssertEqual(read.tracks(for: .nts1), written.nts1Tracks)
+        XCTAssertEqual(read.tracks(for: .nts2), written.nts2Tracks)
+        XCTAssertTrue(read.tracks(for: .poolside).isEmpty)
+        XCTAssertEqual(read.activeTrack(for: .nts2, at: start), written.nts2Tracks.first)
+        XCTAssertNil(read.activeTrack(for: .nts2, at: start + 60))
     }
 
     func testCorruptFileLoadsIdleRatherThanCrashing() throws {
@@ -104,6 +112,8 @@ final class SharedPlayerStateFileStoreTests: XCTestCase {
         XCTAssertEqual(state.dialStepOffset, 0)
         XCTAssertEqual(state.lastDialTurnSteps, 0)
         XCTAssertFalse(state.deferMarquee)
+        XCTAssertTrue(state.nts1Tracks.isEmpty)
+        XCTAssertTrue(state.nts2Tracks.isEmpty)
     }
 
     func testOutOfRangeVolumeIsClampedOnDecode() throws {
