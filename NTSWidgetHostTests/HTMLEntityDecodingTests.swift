@@ -101,38 +101,58 @@ final class RebroadcastTrackTests: XCTestCase {
         )
     }
 
-    func testActiveTrackUsesLatestStartAndExclusiveEndWithoutRevivingAnOlderTrack() {
-        let early = track(0, end: 25)
+    func testActiveTrackClearsAfterGraceWithoutRevivingAnOlderTrack() {
+        let early = track(0, end: 100)
         let overlap = track(10, end: 20)
-        let last = track(30)
+        let last = track(201)
         let tracks = [last, early, overlap]
 
         XCTAssertNil(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(-1)))
         XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now), early)
         XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(10)), overlap)
-        XCTAssertNil(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(20)))
-        XCTAssertNil(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(29)))
+        XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(20)), overlap)
+        XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(199)), overlap)
+        XCTAssertNil(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(200)))
+        XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(201)), last)
         XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(900)), last)
     }
 
-    func testTransitionsIncludeOnlyUpcomingStartsAndGapClearingEnds() {
+    func testActiveTrackHoldsUntilNextStartForGapsUpToThreeMinutes() {
+        let current = track(0, end: 20)
+        for nextStart: TimeInterval in [30, 200] {
+            let next = track(nextStart)
+            let tracks = [next, current]
+            XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(nextStart - 0.5)), current)
+            XCTAssertEqual(RebroadcastTrack.activeTrack(in: tracks, at: now.addingTimeInterval(nextStart)), next)
+        }
+    }
+
+    func testTransitionsIncludeOnlyUpcomingStartsAndGraceExpirationsWithinLimits() {
         let tracks = [
-            track(1801), track(1800), track(60, end: 1800),
+            track(1801), track(1800), track(240, end: 1800),
             track(10, end: 30), track(0, end: 10),
             track(-60, end: 40), track(10, end: 35)
         ]
-        let expected = [10.0, 30, 60, 1800].map(now.addingTimeInterval)
+        let expected = [10.0, 210, 240, 1800].map(now.addingTimeInterval)
         XCTAssertEqual(RebroadcastTrack.transitionDates(in: tracks, from: now), expected)
-        XCTAssertEqual(RebroadcastTrack.transitionDates(in: tracks, from: now, horizon: 59), Array(expected.prefix(2)))
+        XCTAssertEqual(RebroadcastTrack.transitionDates(in: tracks, from: now, horizon: 210), Array(expected.prefix(2)))
         XCTAssertEqual(RebroadcastTrack.transitionDates(in: tracks, from: now, limit: 1), Array(expected.prefix(1)))
         XCTAssertTrue(RebroadcastTrack.transitionDates(in: tracks, from: now, limit: 0).isEmpty)
     }
 
-    func testTransitionsCanClearTheCurrentTrackBeforeNextTrackStarts() {
-        let tracks = [track(-10, end: 3), track(10), track(15, end: 16)]
+    func testTransitionsSuppressClearsForShortAndExactGraceGaps() {
+        let tracks = [track(-10, end: 3), track(183, end: 190), track(200, end: 201)]
         XCTAssertEqual(
             RebroadcastTrack.transitionDates(in: tracks, from: now),
-            [3.0, 10, 15, 16].map(now.addingTimeInterval)
+            [183.0, 200, 381].map(now.addingTimeInterval)
+        )
+    }
+
+    func testTransitionsIncludeGraceExpirationWhenTrackHasAlreadyEnded() {
+        let tracks = [track(-20, end: -10), track(171)]
+        XCTAssertEqual(
+            RebroadcastTrack.transitionDates(in: tracks, from: now),
+            [170.0, 171].map(now.addingTimeInterval)
         )
     }
 }
@@ -160,6 +180,14 @@ final class NTSLiveTracklistTests: XCTestCase {
             ),
             RebroadcastTrack(artist: "", title: "Untimed end", start: channelTwoStart.addingTimeInterval(180), end: nil)
         ])
+    }
+
+    func testTrimsDisplayTitlesAndKeepsExactlyOneRebroadcastMarker() async throws {
+        let playing = try await fetch("padded-titles")
+        XCTAssertEqual(playing.nts1Title, "Show & Friends")
+        XCTAssertEqual(playing.nts1NextTitle, "Italian Library (R)")
+        XCTAssertEqual(playing.nts2Title, "Guest Show (R)")
+        XCTAssertEqual(playing.nts2NextTitle, "Fallback (R)")
     }
 
     func testFailedTracklistKeepsBothShowTitlesAndOtherChannelTracks() async throws {
@@ -237,6 +265,18 @@ private final class TracklistURLProtocol: URLProtocol {
         case "/live/success", "/live/server-error", "/live/bad-responses", "/live/ineligible":
             status = 200
             body = Self.liveResponse(scenario: url.lastPathComponent)
+        case "/live/padded-titles":
+            status = 200
+            body = #"""
+            {"results":[
+              {"channel_name":"1",
+               "now":{"broadcast_title":"SHOW","embeds":{"details":{"name":"  Show &amp; Friends\n"}}},
+               "next":{"broadcast_title":"ITALIAN LIBRARY (R)  ","embeds":{"details":{"name":"\tItalian Library  "}}}},
+              {"channel_name":"2",
+               "now":{"broadcast_title":"GUEST SHOW (R)","embeds":{"details":{"name":"  Guest Show (R)\n"}}},
+               "next":{"broadcast_title":"  Fallback (R)  "}}
+            ]}
+            """#
         default:
             XCTFail("Unexpected request to \(url)")
             client.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
