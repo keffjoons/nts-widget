@@ -143,7 +143,7 @@ struct TunerSnapshot: Equatable {
         station == dialedMixtape && isActive(station) && !failed
     }
 
-    /// Index on the dial ring; the pointer sits at `dialPosition * 22.5°`.
+    /// Index on the dial ring; the dial dot sits on that mixtape.
     var dialPosition: Int { dialedMixtape.dialPosition }
 
     func info(for station: Station) -> ChannelInfo {
@@ -879,7 +879,7 @@ private struct AirPlayKey: View {
 }
 
 /// A silkscreened mixtape glyph on the faceplate ring; tapping it plays that
-/// mixtape, which also snaps the dial pointer to it.
+/// mixtape, which also snaps the dial dot to it.
 private struct MixtapeKey: View {
     let station: Station
     let snapshot: TunerSnapshot

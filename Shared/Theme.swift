@@ -1,6 +1,6 @@
-// Palette for the widget, modelled on the Atonemo x NTS radio player
-// (docs/reference/atonemo-nts-radio-player.png). Fixed dark: the widget is a
-// piece of matte black hardware regardless of system appearance.
+// Palette for the widget, modelled on the Atonemo x NTS radio player.
+// Fixed dark: the widget is a piece of matte black hardware regardless of
+// system appearance.
 
 import SwiftUI
 
@@ -24,7 +24,7 @@ enum Theme {
         static let led = Color(hex: 0xFFFDF8)
         /// Failure LED — the one red that isn't a button.
         static let ledFault = Color(hex: 0xE0330C)
-        /// Bright silkscreen pointer triangle on the jog wheel.
+        /// Dial index dot on the jog wheel.
         static let badge = Color(hex: 0xF4F4F1)
 
         static let redRim = Color(hex: 0xB5332A)

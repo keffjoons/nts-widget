@@ -14,7 +14,7 @@ enum Station: String, CaseIterable, Codable, Identifiable, Sendable {
     static let mixtapes: [Station] = allCases.filter { !$0.isLive }
 
     /// The sixteen mixtapes clockwise from 12 o'clock, 22.5° apart, as silkscreened
-    /// on the Atonemo x NTS radio player (docs/reference/atonemo-nts-radio-player.png).
+    /// on the Atonemo x NTS radio player.
     /// Positions are matched by glyph against the NTS artwork in MixtapeIcons/:
     /// palm = Poolside (0°), mic = Low Key (45°), sun = Island Time (112.5°),
     /// flame = Rap House (315°). Display order only — `mixtapes` (and so
