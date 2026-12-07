@@ -173,35 +173,28 @@ struct WheelStripContent: Equatable, Sendable {
     }
 
     let primary: String
-    let secondary: String?
     let tone: Tone
+
+    static let empty = Self(primary: "", tone: .muted)
+
+    var isEmpty: Bool { primary.isEmpty }
 
     static func make(from snapshot: TunerSnapshot) -> Self {
         if snapshot.failed {
-            return Self(primary: "No signal", secondary: "Tap to retry", tone: .fault)
+            return Self(primary: "No signal", tone: .fault)
         }
 
-        if snapshot.isOn, let channel = snapshot.current, channel.isLive {
-            let name = channel.displayName
-            let info = snapshot.info(for: channel)
-            if let track = info.activeTrack {
-                return Self(
-                    primary: track.title.isEmpty ? track.artist : track.title,
-                    secondary: track.title.isEmpty || track.artist.isEmpty ? nil : track.artist,
-                    tone: .active
-                )
-            }
-            if info.hasTracklist {
-                return Self(primary: "\(name) (R)", secondary: "Between tracks", tone: .muted)
-            }
-            return Self(primary: "\(name) LIVE", secondary: info.nextTitle.map { "Next · \($0)" } ?? "On air", tone: .active)
+        guard snapshot.isOn, let station = snapshot.current else { return .empty }
+
+        if station.isLive {
+            guard let track = snapshot.info(for: station).activeTrack else { return .empty }
+            return Self(
+                primary: track.title.isEmpty ? track.artist : track.title,
+                tone: .active
+            )
         }
 
-        return Self(
-            primary: snapshot.dialedMixtape.displayName,
-            secondary: snapshot.mixtapeIsOn && snapshot.isConnecting ? "Connecting" : "Mixtape",
-            tone: snapshot.mixtapeIsOn ? .active : .muted
-        )
+        return Self(primary: snapshot.dialedMixtape.displayName, tone: .active)
     }
 }
 
@@ -395,7 +388,8 @@ struct FaceplateLayout {
     // Plates
 
     var leftWidth: CGFloat {
-        family == .systemLarge ? 104 : (size.width * 0.445).rounded()
+        // Give the dial more room on narrow Large widgets.
+        family == .systemLarge ? min(104, (size.width * 0.31).rounded()) : (size.width * 0.445).rounded()
     }
     var plateWidth: CGFloat { size.width }
     var moduleHeight: CGFloat { (size.height - Self.seamWidth) / 2 }
@@ -501,36 +495,28 @@ struct WheelStripLayout: Equatable {
     let knurl: CGFloat
     let capDiameter: CGFloat
     let dotDiameter: CGFloat
-    let pointerInset: CGFloat
     let width: CGFloat
     let height: CGFloat
     let cornerRadius: CGFloat
     let offsetY: CGFloat
     let horizontalPadding: CGFloat
     let primaryFontSize: CGFloat
-    let secondaryFontSize: CGFloat
-    let showsSecondaryLine: Bool
 
-    var pointerCenterRadius: CGFloat {
-        diameter / 2 - knurl - pointerInset - dotDiameter / 2
-    }
+    var pointerCenterRadius: CGFloat { diameter * 0.385 }
 
     init(dialRadius: CGFloat, family: WidgetFamily) {
         diameter = dialRadius * 2
         knurl = max(2.5, diameter * 0.035)
         capDiameter = diameter * 0.25
         dotDiameter = max(3.0, diameter * 0.036)
-        pointerInset = knurl * 0.50
 
         let medium = family == .systemMedium
-        width = diameter * 0.57
-        height = diameter * 0.155
-        cornerRadius = height * 0.45
-        offsetY = diameter * 0.248
-        horizontalPadding = medium ? 6.0 : 7.5
+        width = diameter * 0.52
+        height = diameter * 0.125
+        cornerRadius = height / 2
+        offsetY = diameter * 0.215
+        horizontalPadding = medium ? 5.5 : 7.0
         primaryFontSize = medium ? 6.5 : 7.5
-        secondaryFontSize = 6.5
-        showsSecondaryLine = !medium
     }
 }
 
@@ -1105,16 +1091,12 @@ private struct WheelInfoStrip: View {
     let layout: WheelStripLayout
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
-        VStack(spacing: 1.5) {
-            Text(verbatim: content.primary)
-                .font(TunerFont.font(size: layout.primaryFontSize))
-                .foregroundStyle(content.tone.color)
-
-            if layout.showsSecondaryLine, let secondary = content.secondary {
-                Text(verbatim: secondary)
-                    .font(TunerFont.font(size: layout.secondaryFontSize))
-                    .foregroundStyle(Theme.muted)
+        let shape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .circular)
+        ZStack {
+            if !content.primary.isEmpty {
+                Text(verbatim: content.primary)
+                    .font(TunerFont.font(size: layout.primaryFontSize))
+                    .foregroundStyle(content.tone.color)
             }
         }
         .lineLimit(1)
@@ -1135,7 +1117,8 @@ private struct WheelInfoStrip: View {
             )
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([content.primary, content.secondary].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(content.primary)
+        .accessibilityHidden(content.isEmpty)
         .allowsHitTesting(false)
     }
 }
