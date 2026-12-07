@@ -121,21 +121,25 @@ The `hardware` layout (the Atonemo faceplate with the AirPlay picker) produces s
 
 The `two-lane` layout (the simplified faceplate whose readout always shows NTS 1 over NTS 2) produces 16 PNGs. Medium files measure `688x328` and large files `688x688`, matching the macOS 26 desktop sizes at 2x with a 28 pt continuous outer radius:
 
-- `01`–`05` and `10`–`14` show medium and large with NTS 1 playing, NTS 2 playing, Island Time playing, Island Time paused, and idle. Both lanes show their live titles in every one, and no mixtape name appears.
+- `01-medium-nts1-playing.png` and `10-large-nts1-playing.png` show NTS 1 playing.
+- `02-medium-nts2-playing.png` and `11-large-nts2-playing.png` show NTS 2 playing a rebroadcast, with the active track on the dial strip.
+- `03-medium-mixtape-playing.png` and `12-large-mixtape-playing.png` show Island Time playing.
+- `04-medium-mixtape-paused.png` and `13-large-mixtape-paused.png` show Island Time paused.
+- `05-medium-idle.png` shows idle with the dial on Poolside. `15-large-idle.png` shows idle with the dial on Feelings.
 - `06-medium-short-titles.png` shows a centered title by itself on NTS 1 and a title with a location underneath on NTS 2.
-- `07-medium-long-and-missing.png` and `15-large-long-and-missing.png` show a truncated NTS 1 title above its detail and a `Live radio` fallback on NTS 2.
+- `07-medium-long-and-missing.png` and `14-large-long-and-missing.png` show a truncated NTS 1 title above its detail and a `Live radio` fallback on NTS 2.
 - `08-medium-long-title-no-detail.png` shows a long title wrapping and truncating on its second line.
 - `09-medium-mixtape-connecting.png` shows a mixtape connecting.
 - `16-large-nts1-failed.png` shows the NTS 1 row reading `No signal — tap to retry`.
 
-Both sizes use a static title and optional detail. Medium uses 8 pt titles and 7 pt details in Departure Mono. Large keeps 11 pt titles and 9 pt details. The timeline contains one entry dated now with a refresh policy of 15 minutes. Host state changes can still request a reload.
+Both lanes show their live titles in every capture, and no mixtape name appears in the readout. Both sizes use a static title and optional detail. Medium uses 8 pt titles and 7 pt details in Departure Mono. Large keeps 11 pt titles and 9 pt details. Mixtape, idle, and paused timelines are a single entry dated now, refreshing after 15 minutes. A playing or connecting live channel also inserts the dates from `RebroadcastTrack.transitionDates`, and the refresh follows the last of those dates when that is sooner than 15 minutes. Host state changes can still request a reload.
 
 Proof standards:
 
 - Inspect every changed or newly generated preview PNG directly before calling visual work verified.
 - Check both the command exit code and the executed test count in `xcodebuild-test.log`.
 - Confirm `git status --porcelain` stays clean after running verification.
-- Keep `scripts/render-v2.swift` bound to the shared `TunerWidgetView` so previews use the same view as the extension. When a branch changes the fixture list, update the matching `EXPECTED_*_PREVIEWS` array in `verify-nts-widget.sh`.
+- Keep `scripts/render-v2.swift` bound to the shared `TunerWidgetView` so previews use the same view as the extension. When a branch changes the fixture list, update the matching `EXPECTED_*_PREVIEWS` array in `verify-nts-widget.sh` and the file list in this skill. `scripts/check_preview_catalog.py` checks that the three lists match.
 - Static PNG renders and unit tests do not verify live macOS WidgetKit registration, `chronod` reloads, desktop vibrancy, or real audio streaming over `AVPlayer`. Report those manual checks from `MANUAL_TEST_PLAN.md` as unverified unless a human runs them on an installed bundle.
 
 ## Cleanup

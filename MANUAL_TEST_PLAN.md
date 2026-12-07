@@ -45,7 +45,9 @@ installed widget can show.
 4. Confirm each title sits above its optional detail and the text is vertically
    centered beside the cue dot. Check that a long title ends in an ellipsis
    and uses up to two lines when there is no detail. During station switches,
-   check the provider log for `getTimeline` with `entries=1`.
+   check the provider log for `getTimeline`. A playing or connecting live
+   channel adds an entry per upcoming rebroadcast track change; other states
+   stay a single entry that refreshes after 15 minutes.
 
 ## Faceplate controls
 
