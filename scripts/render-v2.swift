@@ -72,7 +72,6 @@ struct PreviewRenderer {
             start: until.addingTimeInterval(-3600),
             end: until.addingTimeInterval(-3427)
         )
-        rebroadcast.hasTracklist = true
         let shortNTS1 = TunerSnapshot.ChannelInfo(title: "Lower Leisure")
         let shortNTS2 = TunerSnapshot.ChannelInfo(title: "Zakia", location: "London")
         let longNTS1 = channel("GOD'S WAITING ROOM W/ DAVID HOLMES & SPECIAL GUESTS EXTENDED ARCHIVE", "Belfast")

@@ -92,10 +92,7 @@ struct TunerSnapshot: Equatable {
         var title: String?
         var location: String?
         var end: Date?
-        var nextTitle: String?
-        var nextStart: Date?
         var activeTrack: RebroadcastTrack? = nil
-        var hasTracklist: Bool = false
     }
 
     static func from(_ state: SharedPlayerState, at now: Date = .now) -> TunerSnapshot {
@@ -112,19 +109,13 @@ struct TunerSnapshot: Equatable {
                 title: state.nts1NowTitle,
                 location: state.nts1Location,
                 end: state.nts1End,
-                nextTitle: state.nts1NextTitle,
-                nextStart: state.nts1NextStart,
-                activeTrack: state.activeTrack(for: .nts1, at: now),
-                hasTracklist: !state.nts1Tracks.isEmpty
+                activeTrack: state.activeTrack(for: .nts1, at: now)
             ),
             nts2: ChannelInfo(
                 title: state.nts2NowTitle,
                 location: state.nts2Location,
                 end: state.nts2End,
-                nextTitle: state.nts2NextTitle,
-                nextStart: state.nts2NextStart,
-                activeTrack: state.activeTrack(for: .nts2, at: now),
-                hasTracklist: !state.nts2Tracks.isEmpty
+                activeTrack: state.activeTrack(for: .nts2, at: now)
             )
         )
     }
