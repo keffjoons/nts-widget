@@ -64,8 +64,7 @@ final class StationTests: XCTestCase {
         XCTAssertEqual(order[14], .rapHouse)    // 315°, flame
     }
 
-    /// The default dialed mixtape sits under the pointer at 12 o'clock, like
-    /// the reference photo.
+    /// The default dialed mixtape sits under the dial dot at 12 o'clock.
     func testDefaultDialPointsStraightUp() {
         XCTAssertEqual(TunerSnapshot.from(.idle()).dialPosition, 0)
         var state = SharedPlayerState.idle()

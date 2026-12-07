@@ -19,7 +19,7 @@ struct SharedPlayerState: Codable, Equatable, Sendable {
     var nts1Tracks: [RebroadcastTrack] = []
     var nts2Tracks: [RebroadcastTrack] = []
     var metadataUpdatedAt: Date? = nil
-    /// The mixtape the dial bead sits on. Stays put while a live channel is playing, like Tuner.
+    /// The mixtape the dial dot sits on. Stays put while a live channel is playing, like Tuner.
     var dialedMixtape: Station = .poolside
     /// Unwrapped position, so crossing twelve o'clock animates the short way.
     var dialStepOffset: Int = 0

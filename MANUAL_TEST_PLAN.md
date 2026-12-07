@@ -54,14 +54,14 @@ Run each in both medium and large.
 1. Tap the red NTS 1 button: NTS 1 starts, its LED lights. Tap the bone NTS 2
    button: switches to NTS 2.
 2. Tap the dial cap while a live channel is playing or paused, or while idle.
-   The dialed mixtape starts with the pointer in place and no dial detents.
+   The dialed mixtape starts with the dial dot in place and no dial detents.
    Tap again to pause the mixtape, then tap again to resume it. The LED and
    mixtape glyph glow should switch together as soon as the widget updates.
-3. Tap each of the 16 mixtape glyphs: that mixtape plays, the pointer moves to
+3. Tap each of the 16 mixtape glyphs: that mixtape plays, the dial dot moves to
    it, the glyph is bright with a glow, and the mixtape LED lights. Pause and
-   confirm the glow and LED go off while the pointer stays.
+   confirm the glow and LED go off while the dial dot stays.
 4. Tap the bottom-right flat AirPlay icon: macOS presents the per-app AirPlay route
-   picker popover near the pointer. Choosing an AirPlay output routes only NTS
+   picker popover at the click. Choosing an AirPlay output routes only NTS
    Radio audio without switching system-wide macOS output. Dismissing closes the
    transient picker panel cleanly.
 5. Tapping the NTS 1 / NTS 2 readout rows behaves like the faceplate
